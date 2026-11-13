@@ -801,6 +801,7 @@ def write_report(
     set_name: str,
     images: list[dict[str, Any]],
     total: dict[str, Any],
+    runs: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Writes summary.csv, summary.json and report.md into report_dir.
 
@@ -816,6 +817,10 @@ def write_report(
             (:func:`image_stats` result).
         total: Pooled statistics, normally from :func:`set_stats` over the
             image entries' ``stats`` values.
+        runs: Optional ``run.json`` manifests of the stores of a and b, as
+            ``{"a": ..., "b": ...}``. They are written to the JSON summary
+            without their ``image_sets`` (``null`` when not given) and, when
+            both are given, as a table of runs in the Markdown report.
 
     Side Effects:
         Creates or updates ``summary.csv``, ``summary.json``, and
@@ -842,9 +847,12 @@ def write_report(
     summary = {
         "run_a": run_a,
         "run_b": run_b,
+        "runs": _runs(runs),
         "set": set_name,
-        "tolerances": {"ori_tolerance_deg": ORI_TOLERANCE_DEG,
-                       "desc_tolerance_l2": DESC_TOLERANCE_L2},
+        "tolerances": {
+            "ori_tolerance_deg": ORI_TOLERANCE_DEG,
+            "desc_tolerance_l2": DESC_TOLERANCE_L2,
+        },
         "definitions": {
             "colocated": f"a keypoint of run_a and one of run_b at most "
             f"max({PAIR_RADIUS_MIN_PX:g} px, "
@@ -909,7 +917,7 @@ def write_report(
         json.dump(summary, f, indent=1)
 
     with open(os.path.join(report_dir, "report.md"), "w", encoding="utf-8") as f:
-        f.write(_markdown(report_dir, run_a, run_b, set_name, images, total))
+        f.write(_markdown(report_dir, run_a, run_b, set_name, images, total, runs))
 
 
 def _agreement_table(stats: dict[str, Any]) -> list[str]:
@@ -968,6 +976,80 @@ def _agreement_table(stats: dict[str, Any]) -> list[str]:
     ]
 
 
+def _runs(runs: dict[str, Any] | None) -> dict[str, dict[str, Any]] | None:
+    """Return the run manifests without their list of image sets.
+
+    The image sets a store holds say nothing about this report.
+
+    Args:
+        runs: Optional manifests keyed by ``"a"`` and ``"b"``; a manifest
+            may be ``None``.
+
+    Returns:
+        ``None`` for no or empty ``runs``; otherwise a copy per side
+        without ``image_sets``, a missing manifest becoming an empty mapping.
+    """
+    if not runs:
+        return None
+    return {
+        side: {k: v for k, v in (m or {}).items() if k != "image_sets"}
+        for side, m in runs.items()
+    }
+
+
+def _runs_markdown(runs: dict[str, dict[str, Any]]) -> list[str]:
+    """Format the manifests of the runs a and b as a Markdown table.
+
+    Args:
+        runs: Manifests keyed by ``"a"`` and ``"b"``.
+
+    Returns:
+        Markdown lines with a ``Runs`` heading and one row per manifest
+        field that either run has, followed by one row per ``build`` entry
+        of either run, and a blank line.
+
+    Raises:
+        KeyError: ``runs`` lacks ``"a"`` or ``"b"``.
+    """
+    out = ["## Runs", "", "| | a | b |", "| --- | --- | --- |"]
+    keys = (
+        "label",
+        "name",
+        "tool",
+        "configuration",
+        "version",
+        "device",
+        "host",
+        "created",
+        "command",
+    )
+    a, b = runs["a"], runs["b"]
+    for k in keys:
+        if a.get(k) or b.get(k):
+            out.append(f"| {k} | {_cell(a.get(k))} | {_cell(b.get(k))} |")
+    build = sorted(set(a.get("build") or {}) | set(b.get("build") or {}))
+    for k in build:
+        va, vb = (m.get("build", {}).get(k) for m in (a, b))
+        out.append(f"| {k} | {_cell(va)} | {_cell(vb)} |")
+    out.append("")
+    return out
+
+
+def _cell(value: Any) -> str:
+    """Format a manifest value as a Markdown table cell.
+
+    Args:
+        value: Any manifest value.
+
+    Returns:
+        ``"-"`` for ``None`` or an empty string; otherwise the value as
+        inline code with ``|`` escaped.
+    """
+    if value is None or value == "":
+        return "-"
+    return f"`{value}`".replace("|", "\\|")
+
+
 def _markdown(
     report_dir: str,
     run_a: str,
@@ -975,6 +1057,7 @@ def _markdown(
     set_name: str,
     images: list[dict[str, Any]],
     total: dict[str, Any],
+    runs: dict[str, dict[str, Any]] | None = None,
 ) -> str:
     """Build the detailed Markdown report for a comparison.
 
@@ -986,11 +1069,13 @@ def _markdown(
         images: Image entries with ``name``, ``input``, ``pair_dir``, and
             ``stats`` keys.
         total: Pooled set statistics from :func:`set_stats`.
+        runs: Optional manifests of the stores of a and b; when both are
+            given, the report gets a table of the runs.
 
     Returns:
-        Markdown text with a set summary, metric table, per-image spread,
-        optional links for plots present in ``report_dir``, and an image
-        summary table.
+        Markdown text with a set summary, an optional table of the runs,
+        metric table, per-image spread, optional links for plots present in
+        ``report_dir``, and an image summary table.
 
     Raises:
         KeyError: An image entry or statistics mapping lacks a required key.
@@ -1012,6 +1097,8 @@ def _markdown(
         "co-located keypoint (b likewise)."
     )
     out.append("")
+    if runs and runs.get("a") and runs.get("b"):
+        out.extend(_runs_markdown(runs))
     out.append("## Set")
     out.append("")
     out.append(f"{total['images']} images. " + one_line(total) + ".")
