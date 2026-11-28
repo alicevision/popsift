@@ -6,7 +6,10 @@ readme = "README.md"
 license = "MPL-2.0"
 license-files = ["COPYING.md"]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+]
 keywords = ["SIFT", "computer vision", "feature detection", "CUDA", "HIP"]
 
 [project.urls]
