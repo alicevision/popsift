@@ -26,11 +26,16 @@ import argparse
 import json
 import os
 import sys
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
+from matplotlib.backend_bases import KeyEvent, MouseEvent
 from matplotlib.collections import LineCollection
+from matplotlib.figure import Figure
 from matplotlib.widgets import Button, RadioButtons, Slider
+from numpy.typing import NDArray
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -48,27 +53,27 @@ MODES = {
 
 
 class Viewer:
-    def __init__(self, report_dir, index=0, mode=None):
+    def __init__(self, report_dir: str, index: int = 0, mode: str | None = None) -> None:
         with open(os.path.join(report_dir, "summary.json"),
                   encoding="utf-8") as f:
-            self.summary = json.load(f)
-        self.report_dir = report_dir
-        self.images = self.summary["images"]
+            self.summary: dict[str, Any] = json.load(f)
+        self.report_dir: str = report_dir
+        self.images: list[dict[str, Any]] = self.summary["images"]
         if not self.images:
             raise SystemExit(f"{report_dir}: the report has no images")
-        self.index = index
-        self.mode = mode if mode in MODES else next(iter(MODES))
-        self.drawn = None  # indices of the pairs currently drawn, for clicks
+        self.index: int = index
+        self.mode: str = mode if mode in MODES else next(iter(MODES))
+        self.drawn: NDArray[np.intp] | None = None  # indices of the pairs currently drawn, for clicks
 
-        self.fig = plt.figure(figsize=(10, 8))
-        self.ax = self.fig.add_axes([0.05, 0.16, 0.9, 0.78])
+        self.fig: Figure = plt.figure(figsize=(10, 8))
+        self.ax: Axes = self.fig.add_axes([0.05, 0.16, 0.9, 0.78])
         _, lo, hi, init, _ = MODES[self.mode]
-        self.slider = Slider(self.fig.add_axes([0.42, 0.06, 0.45, 0.03]),
-                             "threshold", lo, hi, valinit=init)
-        self.radio = RadioButtons(self.fig.add_axes([0.02, 0.01, 0.22, 0.12]),
-                                  list(MODES), active=list(MODES).index(self.mode))
-        self.prev_btn = Button(self.fig.add_axes([0.42, 0.01, 0.06, 0.04]), "<")
-        self.next_btn = Button(self.fig.add_axes([0.49, 0.01, 0.06, 0.04]), ">")
+        self.slider: Slider = Slider(self.fig.add_axes([0.42, 0.06, 0.45, 0.03]),
+                                     "threshold", lo, hi, valinit=init)
+        self.radio: RadioButtons = RadioButtons(self.fig.add_axes([0.02, 0.01, 0.22, 0.12]),
+                                                list(MODES), active=list(MODES).index(self.mode))
+        self.prev_btn: Button = Button(self.fig.add_axes([0.42, 0.01, 0.06, 0.04]), "<")
+        self.next_btn: Button = Button(self.fig.add_axes([0.49, 0.01, 0.06, 0.04]), ">")
 
         self.slider.on_changed(lambda _: self.draw())
         self.radio.on_clicked(self.set_mode)
@@ -78,38 +83,38 @@ class Viewer:
         self.fig.canvas.mpl_connect("button_press_event", self.on_click)
         self.load()
 
-    def path(self, rel):
+    def path(self, rel: str) -> str:
         return os.path.normpath(os.path.join(self.report_dir, rel))
 
-    def load(self):
+    def load(self) -> None:
         entry = self.images[self.index]
-        self.image = sp.read_pgm(self.path(entry["input"]))
-        self.m = sp.read_pairs(self.path(entry["pair_dir"]))
+        self.image: NDArray[Any] = sp.read_pgm(self.path(entry["input"]))
+        self.m: dict[str, NDArray[Any]] = sp.read_pairs(self.path(entry["pair_dir"]))
         self.draw()
 
-    def set_mode(self, label):
+    def set_mode(self, label) -> None:
         self.mode = label
         _, lo, hi, init, _ = MODES[label]
         self.slider.valmin, self.slider.valmax = lo, hi
         self.slider.ax.set_xlim(lo, hi)
         self.slider.set_val(init)  # redraws
 
-    def step(self, delta):
+    def step(self, delta: int) -> None:
         self.index = (self.index + delta) % len(self.images)
         self.load()
 
-    def on_key(self, event):
+    def on_key(self, event: KeyEvent) -> None:
         if event.key == "right":
             self.step(+1)
         elif event.key == "left":
             self.step(-1)
 
-    def values(self):
+    def values(self) -> NDArray[Any]:
         key = MODES[self.mode][0]
         v = self.m[key]
         return np.abs(v) if key == "ori_diff_deg" else v
 
-    def draw(self):
+    def draw(self) -> None:
         ax = self.ax
         ax.clear()
         sp.show_image(ax, self.image)
@@ -135,7 +140,7 @@ class Viewer:
                      f"{self.summary['run_b']} (blue)", fontsize=10)
         self.fig.canvas.draw_idle()
 
-    def on_click(self, event):
+    def on_click(self, event: MouseEvent) -> None:
         if event.inaxes is not self.ax or self.drawn is None \
                 or not len(self.drawn):
             return
@@ -145,7 +150,7 @@ class Viewer:
         print(", ".join(f"{k}={m[k][best]:g}" for k in m), flush=True)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,

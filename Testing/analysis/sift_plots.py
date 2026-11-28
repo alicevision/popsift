@@ -14,13 +14,19 @@ from __future__ import annotations
 import csv
 import math
 import os
+from collections.abc import Callable
+from typing import Any, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
 from matplotlib.collections import LineCollection, PatchCollection
 from matplotlib.colors import LinearSegmentedColormap, LogNorm
+from matplotlib.figure import Figure
+from matplotlib.image import AxesImage
 from matplotlib.patches import Circle
 from matplotlib.ticker import FixedLocator, FuncFormatter
+from numpy.typing import ArrayLike, NDArray
 
 # Colour-blind safe pair (Okabe-Ito): run a in orange, run b in blue.
 COLOR_A = "#E69F00"
@@ -45,7 +51,7 @@ LEVEL_COLORS = {"position": "#D55E00", "orientation": "#CC79A7",
 GLYPH_SCALE = 3.0
 
 
-def read_pgm(path):
+def read_pgm(path: str | os.PathLike[str]) -> NDArray[Any]:
     """Reads an 8-bit P5 or P2 PGM file into a 2D numpy array."""
     with open(path, "rb") as f:
         raw = f.read()
@@ -73,7 +79,7 @@ def read_pgm(path):
     return data.reshape(h, w)
 
 
-def read_rows(path):
+def read_rows(path: str | os.PathLike[str]) -> list[dict[str, str]]:
     with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
@@ -87,7 +93,7 @@ PAIR_INDEX_COLUMNS = ("a_index", "b_index")
 PAIRS_NPZ = "pairs.npz"
 
 
-def pairs_from_csv(path):
+def pairs_from_csv(path: str | os.PathLike[str]) -> dict[str, NDArray[Any]]:
     """The PAIR_COLUMNS, PAIR_INDEX_COLUMNS and level of a colocated.csv as
     numpy arrays (float32 and int32), keyed by column name."""
     rows = read_rows(path)
@@ -100,7 +106,7 @@ def pairs_from_csv(path):
     return out
 
 
-def read_pairs(pair_dir):
+def read_pairs(pair_dir: str | os.PathLike[str]) -> dict[str, NDArray[Any]]:
     """The co-located pairs of a pair folder: from pairs.npz, which the
     explorer package holds instead of the CSV files, or from colocated.csv."""
     npz = os.path.join(pair_dir, PAIRS_NPZ)
@@ -110,8 +116,17 @@ def read_pairs(pair_dir):
     return pairs_from_csv(os.path.join(pair_dir, "colocated.csv"))
 
 
-def glyphs(ax, xs, ys, sigmas, oris_deg, color, scale=GLYPH_SCALE, lw=1.0,
-           picker=None):
+def glyphs(
+    ax: Axes,
+    xs: ArrayLike,
+    ys: ArrayLike,
+    sigmas: ArrayLike,
+    oris_deg: ArrayLike,
+    color: str,
+    scale: float = GLYPH_SCALE,
+    lw: float = 1.0,
+    picker: object | None = None,
+) -> tuple[PatchCollection, LineCollection]:
     """Draws SIFT glyphs and returns the artists."""
     xs = np.asarray(xs, dtype=float)
     ys = np.asarray(ys, dtype=float)
@@ -128,7 +143,7 @@ def glyphs(ax, xs, ys, sigmas, oris_deg, color, scale=GLYPH_SCALE, lw=1.0,
     return circles, lines
 
 
-def show_image(ax, image):
+def show_image(ax: Axes, image: NDArray[Any]) -> None:
     ax.imshow(image, cmap="gray", vmin=0, vmax=255, interpolation="nearest")
     ax.set_xlim(-0.5, image.shape[1] - 0.5)
     ax.set_ylim(image.shape[0] - 0.5, -0.5)
@@ -136,7 +151,9 @@ def show_image(ax, image):
     ax.set_yticks([])
 
 
-def figure_for(image, min_inches=5.0, max_inches=12.0):
+def figure_for(
+    image: NDArray[Any], min_inches: float = 5.0, max_inches: float = 12.0
+) -> Figure:
     """A figure of 5 to 12 inches on the long side, so tiny images are
     enlarged and large ones fit on a screen."""
     h, w = image.shape
@@ -145,14 +162,20 @@ def figure_for(image, min_inches=5.0, max_inches=12.0):
                                max(inches * h / max(w, h), 3)))
 
 
-def render_unpaired(pgm, pair_dir, out_png, label_a="a", label_b="b"):
+def render_unpaired(
+    pgm: str,
+    pair_dir: str,
+    out_png: str,
+    label_a: str = "a",
+    label_b: str = "b",
+) -> str:
     """Writes an image of the keypoints that only one of the runs found, that
     is, without a co-located keypoint in the other run."""
     image = read_pgm(pgm)
     only_a = read_rows(os.path.join(pair_dir, "only_a.csv"))
     only_b = read_rows(os.path.join(pair_dir, "only_b.csv"))
     fig = figure_for(image)
-    ax = fig.add_axes([0, 0, 1, 0.92])
+    ax = fig.add_axes(rect=(0, 0, 1, 0.92))
     show_image(ax, image)
     for rows, color in ((only_a, COLOR_A), (only_b, COLOR_B)):
         if rows:
@@ -169,7 +192,7 @@ def render_unpaired(pgm, pair_dir, out_png, label_a="a", label_b="b"):
     return out_png
 
 
-def _ecdf(ax, values, **kwargs):
+def _ecdf(ax: Axes, values: ArrayLike, **kwargs: Any) -> None:
     v = np.sort(np.asarray(values, dtype=float))
     if v.size == 0:
         return
@@ -178,7 +201,9 @@ def _ecdf(ax, values, **kwargs):
             where="post", **kwargs)
 
 
-def log_axis(ax, which, bottom, top):
+def log_axis(
+    ax: Axes, which: Literal["x", "y"], bottom: float, top: float
+) -> None:
     """Makes the x or y axis of ax logarithmic from bottom to top, with
     labels at every power of 10 and grid lines at 1 to 9 times every power
     of 10. Values outside must be drawn at the edges (np.clip)."""
@@ -198,8 +223,14 @@ def log_axis(ax, which, bottom, top):
     ax.grid(True, which="minor", axis=which, alpha=0.2)
 
 
-def render_agreement(out_png, title, rows, counts, ori_tolerance=2.0,
-                     desc_tolerance=12.0):
+def render_agreement(
+    out_png: str,
+    title: str,
+    rows: dict[str, list[dict[str, str]]],
+    counts: dict[str, int],
+    ori_tolerance: float = 2.0,
+    desc_tolerance: float = 12.0,
+) -> str:
     """Writes the three agreement levels of the co-located pairs.
 
     Left: every co-located pair by its rotation difference and descriptor
@@ -279,7 +310,12 @@ def render_agreement(out_png, title, rows, counts, ori_tolerance=2.0,
     return out_png
 
 
-def render_cdfs(out_png, title, series, pair_radius=1.0):
+def render_cdfs(
+    out_png: str,
+    title: str,
+    series: list[tuple[str, dict[str, list[dict[str, str]]]]],
+    pair_radius: float = 1.0,
+) -> str:
     """Writes cumulative distributions of descriptor and pixel distances.
 
     series is a list of (label, rows) where rows is match_stats.read_rows()
@@ -338,7 +374,9 @@ DIVERGING = LinearSegmentedColormap.from_list(
     "a_grey_b", [COLOR_A, "#e8e8e8", COLOR_B])
 
 
-def read_desc_bins(pair_dir):
+def read_desc_bins(
+    pair_dir: str | os.PathLike[str],
+) -> dict[str, tuple[int, NDArray[Any], NDArray[Any]]] | None:
     """desc_bins.csv of popsift-compareSiftFiles as {subset: (pairs,
     sum_diff, sum_abs_diff)} with arrays of 128 values, or None without it."""
     path = os.path.join(pair_dir, DESC_BINS_CSV)
@@ -355,7 +393,9 @@ def read_desc_bins(pair_dir):
     return {k: tuple(v) for k, v in out.items()}
 
 
-def merge_desc_bins(bins_list):
+def merge_desc_bins(
+    bins_list: list[dict[str, tuple[int, NDArray[Any], NDArray[Any]]] | None],
+) -> dict[str, tuple[int, NDArray[Any], NDArray[Any]]] | None:
     """The desc_bins of several images, summed; None if none has any."""
     bins_list = [b for b in bins_list if b]
     if not bins_list:
@@ -366,7 +406,15 @@ def merge_desc_bins(bins_list):
             for k in bins_list[0]}
 
 
-def _sorted_panel(ax, values, bottom, top, ylabel, title, **kwargs):
+def _sorted_panel(
+    ax: Axes,
+    values: ArrayLike,
+    bottom: float,
+    top: float,
+    ylabel: str,
+    title: str,
+    **kwargs: Any,
+) -> NDArray[Any]:
     v = np.sort(np.asarray(values, dtype=float))
     ax.plot(np.arange(1, len(v) + 1), np.clip(v, bottom, top), **kwargs)
     log_axis(ax, "y", bottom, top)
@@ -378,7 +426,11 @@ def _sorted_panel(ax, values, bottom, top, ylabel, title, **kwargs):
     return v
 
 
-def render_sorted(out_png, title, rows):
+def render_sorted(
+    out_png: str,
+    title: str,
+    rows: dict[str, list[dict[str, str]]],
+) -> str:
     """Writes the three sorted plots of 2021: for every keypoint of a, the
     descriptor distance to the most similar descriptor of b with the second
     most similar one in the same order; the pixel distances and the rotation
@@ -425,14 +477,18 @@ def render_sorted(out_png, title, rows):
     return out_png
 
 
-def _bin_grids(values):
+def _bin_grids(values: ArrayLike) -> NDArray[Any]:
     """The 128 descriptor values as 8 grids of 4 x 4 cells, one per
     orientation bin, in VLFeat's order: element = 32 * row + 8 * column +
     bin."""
     return np.asarray(values, dtype=float).reshape(4, 4, 8).transpose(2, 0, 1)
 
 
-def render_desc_bins(out_png, title, bins):
+def render_desc_bins(
+    out_png: str,
+    title: str,
+    bins: dict[str, tuple[int, NDArray[Any], NDArray[Any]]],
+) -> str:
     """Writes the 2021 descriptor heat maps: per orientation bin, the 4 x 4
     cells of the descriptor with the mean difference b - a of co-located
     pairs. Rows: mean absolute and mean signed difference of the pairs with
@@ -468,12 +524,17 @@ def render_desc_bins(out_png, title, bins):
     return out_png
 
 
-def heatmap_cell(width, height):
+def heatmap_cell(width: int, height: int) -> int:
     """Cell size in pixels for about 32 cells along the long side."""
     return max(4, int(round(max(width, height) / 32)))
 
 
-def _cell_stat(idx, values, ncells, stat):
+def _cell_stat(
+    idx: NDArray[Any],
+    values: ArrayLike,
+    ncells: int,
+    stat: Callable[[NDArray[Any]], float],
+) -> NDArray[Any]:
     grid = np.full(ncells, np.nan)
     order = np.argsort(idx, kind="stable")
     cells, starts = np.unique(idx[order], return_index=True)
@@ -482,7 +543,9 @@ def _cell_stat(idx, values, ncells, stat):
     return grid
 
 
-def _log_colorbar(fig, im, ax, vmin, vmax):
+def _log_colorbar(
+    fig: Figure, im: AxesImage, ax: Axes, vmin: float, vmax: float
+) -> None:
     bar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.02,
                        orientation="horizontal")
     ticks = [10.0 ** k for k in range(math.floor(math.log10(vmin)),
@@ -492,7 +555,12 @@ def _log_colorbar(fig, im, ax, vmin, vmax):
     bar.set_ticklabels([f"{t:g}" for t in ticks])
 
 
-def render_image_heatmap(pgm, pairs, out_png, title=""):
+def render_image_heatmap(
+    pgm: str,
+    pairs: dict[str, NDArray[Any]],
+    out_png: str,
+    title: str = "",
+) -> str:
     """Writes heat maps over the input image, by the position of a's
     keypoint of every co-located pair: the share of pairs whose orientation
     differs (agreement level "position"), and the 90th percentile of the
@@ -509,7 +577,7 @@ def render_image_heatmap(pgm, pairs, out_png, title=""):
     rot = np.abs(pairs["ori_diff_deg"])
     desc = pairs["desc_dist"]
 
-    def p90(v):
+    def p90(v: NDArray[Any]) -> float:
         return np.quantile(v, 0.9)
 
     panels = [
