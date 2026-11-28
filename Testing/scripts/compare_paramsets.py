@@ -29,8 +29,8 @@ from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import match_stats  # noqa: E402
-import popsift_compare as pc  # noqa: E402
+import match_stats
+import popsift_compare as pc
 
 
 def _split(text: str) -> list[str]:

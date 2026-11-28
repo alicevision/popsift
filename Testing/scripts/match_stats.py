@@ -355,7 +355,7 @@ def check_limits(
 
 # --- formatting ---------------------------------------------------------------
 
-def _fmt(x: float | int | None, digits: int = 3) -> str:
+def _fmt(x: float | None, digits: int = 3) -> str:
     if x is None:
         return "-"
     if isinstance(x, int):
@@ -507,19 +507,19 @@ def _agreement_table(stats: dict[str, Any]) -> list[str]:
     return [
         "| Agreement | pairs | share | what it tells |",
         "| --- | ---: | ---: | --- |",
-        f"| position and scale (co-located) | {c['colocated']} | "
-        f"recall {_fmt(stats['recall'])}, precision "
-        f"{_fmt(stats['precision'])} | pyramid, DoG and extrema detection |",
-        f"| also orientation (<= {ORI_TOLERANCE_DEG:g} deg) | "
-        f"{c['same_orientation']} | {_fmt(stats['ori_agreement'])} of "
-        f"co-located | orientation computation |",
-        f"| also descriptor (L2 <= {DESC_TOLERANCE_L2:g}) | "
-        f"{c['similar_descriptor']} | {_fmt(stats['desc_agreement'])} of "
-        f"same orientation | descriptor extraction |",
-        f"| orientation differs | {c['orientation_differs']} | | "
-        f"descriptor extraction cannot be judged |",
-        f"| same orientation, descriptor differs | "
-        f"{c['descriptor_differs']} | | suspect the descriptor extraction |",
+        (f"| position and scale (co-located) | {c['colocated']} | "
+         f"recall {_fmt(stats['recall'])}, precision "
+         f"{_fmt(stats['precision'])} | pyramid, DoG and extrema detection |"),
+        (f"| also orientation (<= {ORI_TOLERANCE_DEG:g} deg) | "
+         f"{c['same_orientation']} | {_fmt(stats['ori_agreement'])} of "
+         f"co-located | orientation computation |"),
+        (f"| also descriptor (L2 <= {DESC_TOLERANCE_L2:g}) | "
+         f"{c['similar_descriptor']} | {_fmt(stats['desc_agreement'])} of "
+         f"same orientation | descriptor extraction |"),
+        (f"| orientation differs | {c['orientation_differs']} | | "
+         f"descriptor extraction cannot be judged |"),
+        (f"| same orientation, descriptor differs | "
+         f"{c['descriptor_differs']} | | suspect the descriptor extraction |"),
     ]
 
 
