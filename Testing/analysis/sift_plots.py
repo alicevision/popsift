@@ -1,12 +1,15 @@
-"""Drawing SIFT keypoints over their input image, with numpy and matplotlib.
+"""Draw and save plots of SIFT comparison data using NumPy and Matplotlib.
 
-Used by Testing/scripts/popsift_compare.py and compare_paramsets.py
-(agreement.png, unpaired.png, cdf.png, sorted.png, descriptor_bins.png and
-image_heatmap.png) and by inspect_matches.py. Keypoints are drawn with the
-classic SIFT glyph: a
-circle whose radius is proportional to the scale, and a line from the centre
-in the direction of the orientation. Image coordinates have y pointing down,
-as in both PopSift's and VLFeat's output.
+The comparison scripts use these functions for agreement, unpaired, CDF,
+sorted, descriptor-bin and image heatmap plots; the interactive inspector
+also uses the image and glyph helpers. Coordinates have x increasing right
+and y increasing down. A glyph is a circle of radius ``scale * sigma`` and
+a radial line in the orientation direction.
+
+The ``render_*`` functions save to the supplied path at 100 dpi, close the
+figure after a successful save, and return the path unchanged. They do not
+create parent directories. Reading, conversion, plotting and saving errors
+propagate; a figure created before a failure is not explicitly closed.
 """
 
 from __future__ import annotations
@@ -52,7 +55,27 @@ GLYPH_SCALE = 3.0
 
 
 def read_pgm(path: str | os.PathLike[str]) -> NDArray[Any]:
-    """Reads an 8-bit P5 or P2 PGM file into a 2D numpy array."""
+    """Read a P2 or P5 grayscale PGM image.
+
+    Args:
+        path: Path to the PGM file. The four header tokens may be separated
+            by whitespace and comments beginning with ``#``.
+
+    Returns:
+        Array of shape ``(height, width)``. P2 samples are ``int32``;
+        P5 samples are ``uint8`` when maxval is below 256 and big-endian
+        unsigned 16-bit integers otherwise. Values are not rescaled.
+
+    Raises:
+        OSError: The file cannot be opened or read.
+        ValueError: A header number or sample is invalid, the magic is not
+            P2 or P5, or the data cannot fill the declared shape.
+
+    Note:
+        P5 pixel data starts one byte after the maxval token. Supply a
+        complete, well-formed header: a truncated header is not rejected
+        reliably.
+    """
     with open(path, "rb") as f:
         raw = f.read()
     tokens, pos = [], 0
@@ -80,6 +103,20 @@ def read_pgm(path: str | os.PathLike[str]) -> NDArray[Any]:
 
 
 def read_rows(path: str | os.PathLike[str]) -> list[dict[str, str]]:
+    """Read UTF-8 CSV rows using the first row as column names.
+
+    Args:
+        path: Path to a CSV file.
+
+    Returns:
+        Row dictionaries in file order as produced by ``csv.DictReader``.
+        An empty file or a header with no records returns an empty list.
+
+    Raises:
+        OSError: The file cannot be opened or read.
+        csv.Error: CSV parsing fails.
+        UnicodeDecodeError: The file is not valid UTF-8.
+    """
     with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
@@ -94,8 +131,23 @@ PAIRS_NPZ = "pairs.npz"
 
 
 def pairs_from_csv(path: str | os.PathLike[str]) -> dict[str, NDArray[Any]]:
-    """The PAIR_COLUMNS, PAIR_INDEX_COLUMNS and level of a colocated.csv as
-    numpy arrays (float32 and int32), keyed by column name."""
+    """Convert co-located CSV rows to arrays used by the inspector.
+
+    Args:
+        path: CSV file containing every column in ``PAIR_COLUMNS`` and
+            ``PAIR_INDEX_COLUMNS``, plus ``agreement``.
+
+    Returns:
+        A dictionary of one-dimensional arrays in CSV row order.
+        ``PAIR_COLUMNS`` are float32, index columns are int32, and ``level``
+        is an int32 index into ``LEVELS`` (position=0, orientation=1,
+        descriptor=2). An empty CSV produces empty arrays for all keys.
+
+    Raises:
+        OSError: The file cannot be read.
+        KeyError: A required column is missing from a data row.
+        ValueError: A numeric cell is invalid or agreement is not a level.
+    """
     rows = read_rows(path)
     out = {c: np.array([float(r[c]) for r in rows], dtype=np.float32)
            for c in PAIR_COLUMNS}
@@ -107,8 +159,22 @@ def pairs_from_csv(path: str | os.PathLike[str]) -> dict[str, NDArray[Any]]:
 
 
 def read_pairs(pair_dir: str | os.PathLike[str]) -> dict[str, NDArray[Any]]:
-    """The co-located pairs of a pair folder: from pairs.npz, which the
-    explorer package holds instead of the CSV files, or from colocated.csv."""
+    """Read co-located pair arrays from a comparison directory.
+
+    Args:
+        pair_dir: Directory containing ``pairs.npz`` or ``colocated.csv``.
+
+    Returns:
+        When ``pairs.npz`` exists, all arrays in that archive keyed by their
+        stored names, without schema validation. Otherwise, arrays converted
+        from ``colocated.csv`` by :func:`pairs_from_csv`. The NPZ takes
+        precedence even if the CSV is also present.
+
+    Raises:
+        OSError: A required file cannot be read.
+        ValueError: The archive or CSV values cannot be decoded.
+        KeyError: A required CSV column is missing.
+    """
     npz = os.path.join(pair_dir, PAIRS_NPZ)
     if os.path.exists(npz):
         with np.load(npz) as data:
@@ -127,7 +193,29 @@ def glyphs(
     lw: float = 1.0,
     picker: object | None = None,
 ) -> tuple[PatchCollection, LineCollection]:
-    """Draws SIFT glyphs and returns the artists."""
+    """Add a circle and orientation line for each SIFT keypoint.
+
+    Args:
+        ax: Axes receiving the collections.
+        xs: One-dimensional x coordinates.
+        ys: Corresponding y coordinates.
+        sigmas: Corresponding keypoint scales.
+        oris_deg: Corresponding orientations in degrees.
+        color: Matplotlib color for both collections.
+        scale: Multiplier applied to each sigma to obtain the radius.
+        lw: Line width for both collections.
+        picker: Accepted for compatibility but currently unused.
+
+    Returns:
+        ``(circles, lines)`` as a ``PatchCollection`` and ``LineCollection``,
+        already added to ``ax``. Each line ends at
+        ``(x + radius * cos(angle), y + radius * sin(angle))``. Empty input
+        creates empty collections.
+
+    Raises:
+        ValueError: Coordinates cannot be converted to floats or the arrays
+            cannot be stacked together.
+    """
     xs = np.asarray(xs, dtype=float)
     ys = np.asarray(ys, dtype=float)
     r = np.asarray(sigmas, dtype=float) * scale
@@ -144,6 +232,18 @@ def glyphs(
 
 
 def show_image(ax: Axes, image: NDArray[Any]) -> None:
+    """Display an image in grayscale with pixel-centered, downward y axes.
+
+    Args:
+        ax: Axes to modify.
+        image: Image array accepted by ``imshow``, with height and width in
+            the first two dimensions.
+
+    Side Effects:
+        Adds an image with nearest interpolation and fixed display limits
+        0 and 255, sets x limits to ``(-0.5, width - 0.5)`` and y limits to
+        ``(height - 0.5, -0.5)``, and removes both sets of ticks.
+    """
     ax.imshow(image, cmap="gray", vmin=0, vmax=255, interpolation="nearest")
     ax.set_xlim(-0.5, image.shape[1] - 0.5)
     ax.set_ylim(image.shape[0] - 0.5, -0.5)
@@ -154,8 +254,22 @@ def show_image(ax: Axes, image: NDArray[Any]) -> None:
 def figure_for(
     image: NDArray[Any], min_inches: float = 5.0, max_inches: float = 12.0
 ) -> Figure:
-    """A figure of 5 to 12 inches on the long side, so tiny images are
-    enlarged and large ones fit on a screen."""
+    """Create a figure sized from a two-dimensional image.
+
+    Args:
+        image: Array with shape ``(height, width)`` and nonzero long side.
+        min_inches: Lower bound for the calculated long-side size.
+        max_inches: Upper bound for the calculated long-side size.
+
+    Returns:
+        A new Matplotlib figure. The long-side size is
+        ``min(max(max(width, height) / 100, min_inches), max_inches)``;
+        dimensions follow the image aspect ratio, each with a 3-inch minimum.
+
+    Raises:
+        ValueError: The image shape does not unpack to height and width.
+        ZeroDivisionError: Both image dimensions are zero.
+    """
     h, w = image.shape
     inches = min(max(max(w, h) / 100.0, min_inches), max_inches)
     return plt.figure(figsize=(max(inches * w / max(w, h), 3),
@@ -169,8 +283,26 @@ def render_unpaired(
     label_a: str = "a",
     label_b: str = "b",
 ) -> str:
-    """Writes an image of the keypoints that only one of the runs found, that
-    is, without a co-located keypoint in the other run."""
+    """Save an image showing keypoints not co-located with the other run.
+
+    Args:
+        pgm: Input image path, passed to :func:`read_pgm`.
+        pair_dir: Directory containing ``only_a.csv`` and ``only_b.csv``.
+            Each data row must contain numeric ``x``, ``y``, ``sigma``, and
+            ``ori_deg`` fields.
+        out_png: Destination image path.
+        label_a: Name shown with the count of unpaired a keypoints.
+        label_b: Name shown with the count of unpaired b keypoints.
+
+    Returns:
+        ``out_png`` unchanged. Empty CSVs show a zero count and no glyphs
+        for that run. Run a is orange and run b is blue.
+
+    Raises:
+        OSError: An input cannot be read or the output cannot be saved.
+        KeyError: A required CSV field is absent.
+        ValueError: An image or numeric CSV field is invalid.
+    """
     image = read_pgm(pgm)
     only_a = read_rows(os.path.join(pair_dir, "only_a.csv"))
     only_b = read_rows(os.path.join(pair_dir, "only_b.csv"))
@@ -193,6 +325,21 @@ def render_unpaired(
 
 
 def _ecdf(ax: Axes, values: ArrayLike, **kwargs: Any) -> None:
+    """Add an empirical CDF step curve, or do nothing for empty values.
+
+    Args:
+        ax: Axes receiving the curve.
+        values: One-dimensional values convertible to floats.
+        **kwargs: Styling arguments forwarded to ``ax.step``.
+
+    Side Effects:
+        Sorts the values and draws a post-step curve whose x coordinates are
+        ``[minimum, *sorted_values]`` and y coordinates are
+        ``[0, 1/n, ..., 1]``. Repeated values remain repeated.
+
+    Raises:
+        ValueError: Values cannot be converted to floats.
+    """
     v = np.sort(np.asarray(values, dtype=float))
     if v.size == 0:
         return
@@ -204,9 +351,23 @@ def _ecdf(ax: Axes, values: ArrayLike, **kwargs: Any) -> None:
 def log_axis(
     ax: Axes, which: Literal["x", "y"], bottom: float, top: float
 ) -> None:
-    """Makes the x or y axis of ax logarithmic from bottom to top, with
-    labels at every power of 10 and grid lines at 1 to 9 times every power
-    of 10. Values outside must be drawn at the edges (np.clip)."""
+    """Configure one axis with logarithmic limits, ticks and grid lines.
+
+    Args:
+        ax: Axes to modify.
+        which: ``"x"`` or ``"y"``.
+        bottom: Positive lower limit.
+        top: Requested upper limit; raised to at least ``10 * bottom``.
+
+    Side Effects:
+        Sets the logarithmic scale and limits, labels powers of ten using
+        positional formatting, and adds unlabeled minor ticks at 2 through 9
+        times each power of ten. Both major and minor grid lines are enabled.
+        Existing plotted data is not clipped by this function.
+
+    Raises:
+        ValueError: The logarithm of a nonpositive bound cannot be computed.
+    """
     axis = ax.xaxis if which == "x" else ax.yaxis
     top = max(top, 10 * bottom)
     (ax.set_xscale if which == "x" else ax.set_yscale)("log")
@@ -231,18 +392,34 @@ def render_agreement(
     ori_tolerance: float = 2.0,
     desc_tolerance: float = 12.0,
 ) -> str:
-    """Writes the three agreement levels of the co-located pairs.
+    """Save a scatter plot of pair differences and stacked keypoint counts.
 
-    Left: every co-located pair by its rotation difference and descriptor
-    distance (L2), coloured by agreement level. The grey lines are the
-    tolerances, and the three regions are what a tester can conclude: right
-    of the orientation tolerance the orientation computation differs and the
-    descriptor cannot be judged; left of it and above the descriptor
-    tolerance the descriptor extraction is suspect; below it all agree.
-    Right: the keypoints of a and b split into unpaired, and co-located by
-    agreement level. rows is match_stats.read_rows() output and counts the
-    counts of match_stats.image_stats() or set_stats(), possibly merged over
-    images. Values outside an axis are drawn at its ends.
+    Args:
+        out_png: Destination image path.
+        title: Figure title.
+        rows: ``match_stats.read_rows``-shaped mapping. ``colocated`` rows
+            require numeric ``ori_diff_deg`` and ``desc_dist`` and an
+            ``agreement`` string.
+        counts: Integer counts with keys ``a``, ``b``, ``only_a``,
+            ``only_b``, ``orientation_differs``, ``descriptor_differs``
+            and ``similar_descriptor``.
+        ori_tolerance: Orientation threshold in degrees, drawn vertically.
+        desc_tolerance: Descriptor L2 threshold, drawn horizontally up to
+            the orientation threshold.
+
+    Returns:
+        ``out_png`` unchanged. The left panel groups pairs by ``LEVELS``,
+        plotting absolute rotation clipped to [0.01, 180] and descriptor
+        distance clipped to [0.1, 1.2 * max(10 * desc_tolerance, distances)].
+        Both axes are logarithmic. Unknown agreement strings are not plotted.
+        The right panel stacks unpaired and three agreement counts for each
+        run; segment numbers appear only when their width is at least 6% of
+        ``max(a, b, 1)``. Empty co-located rows are supported.
+
+    Raises:
+        KeyError: A required mapping key or row column is missing.
+        ValueError: A numeric row value or plot limit is invalid.
+        OSError: The output cannot be saved.
     """
     fig, (left, right) = plt.subplots(
         1, 2, figsize=(14, 5.2), gridspec_kw={"width_ratios": [3, 2]})
@@ -316,15 +493,32 @@ def render_cdfs(
     series: list[tuple[str, dict[str, list[dict[str, str]]]]],
     pair_radius: float = 1.0,
 ) -> str:
-    """Writes cumulative distributions of descriptor and pixel distances.
+    """Save empirical CDFs of descriptor and nearest-neighbor distances.
 
-    series is a list of (label, rows) where rows is match_stats.read_rows()
-    output, possibly merged over images. Left: descriptor distance of the
-    co-located pairs, solid for the pairs with the same orientation, dashed
-    for all. Right: pixel distance from each keypoint to the keypoint
-    with the most similar descriptor in the other run, solid a in b, dashed
-    b in a, on a logarithmic axis from 0.01 px (smaller distances are drawn
-    at 0.01 px); the grey line is the smallest pairing radius.
+    Args:
+        out_png: Destination image path.
+        title: Figure title.
+        series: ``(label, rows)`` pairs. Each rows mapping contains
+            ``same_orientation`` and ``colocated`` rows with numeric
+            ``desc_dist``, and ``nn_a`` and ``nn_b`` rows with numeric
+            ``pos_dist``.
+        pair_radius: Position of the vertical reference line in pixels.
+
+    Returns:
+        ``out_png`` unchanged. Descriptor curves are solid for
+        same-orientation pairs and dashed for all co-located pairs.
+        Nearest-neighbor curves are solid for a and dashed for b; their
+        distances are floored at 0.01 and their x axis is logarithmic.
+        The upper bound is 1.2 times the largest raw nearest-neighbor
+        distance, or 1.2 when no such rows exist, subject to the minimum
+        range imposed by :func:`log_axis`. Colors cycle through
+        ``SERIES_COLORS``; labels are prefixed only for multiple series.
+        Empty series or row lists produce no corresponding curves.
+
+    Raises:
+        KeyError: A required mapping key or row column is missing.
+        ValueError: A distance is not numeric.
+        OSError: The output cannot be saved.
     """
     fig, (left, right) = plt.subplots(1, 2, figsize=(12, 4.8))
     for i, (label, rows) in enumerate(series):
@@ -377,8 +571,26 @@ DIVERGING = LinearSegmentedColormap.from_list(
 def read_desc_bins(
     pair_dir: str | os.PathLike[str],
 ) -> dict[str, tuple[int, NDArray[Any], NDArray[Any]]] | None:
-    """desc_bins.csv of popsift-compareSiftFiles as {subset: (pairs,
-    sum_diff, sum_abs_diff)} with arrays of 128 values, or None without it."""
+    """Read descriptor-element sums from ``desc_bins.csv``.
+
+    Args:
+        pair_dir: Directory potentially containing ``desc_bins.csv``.
+
+    Returns:
+        ``None`` if the file is absent; otherwise a mapping from subset to
+        ``(pairs, sum_diff, sum_abs_diff)``. Both sums are float arrays of
+        length 128 initialized to zero. Each row sets its element index and
+        replaces the subset's pair count; repeated elements and counts use
+        the last row. An existing CSV without data rows returns ``{}``.
+
+    Raises:
+        OSError: The file cannot be read.
+        KeyError: A row lacks ``subset``, ``element``, ``pairs``,
+            ``sum_diff``, or ``sum_abs_diff``.
+        ValueError: A numeric field cannot be converted.
+        IndexError: An element index is outside NumPy's valid range for 128
+            elements; negative indices follow NumPy indexing rules.
+    """
     path = os.path.join(pair_dir, DESC_BINS_CSV)
     if not os.path.exists(path):
         return None
@@ -396,7 +608,22 @@ def read_desc_bins(
 def merge_desc_bins(
     bins_list: list[dict[str, tuple[int, NDArray[Any], NDArray[Any]]] | None],
 ) -> dict[str, tuple[int, NDArray[Any], NDArray[Any]]] | None:
-    """The desc_bins of several images, summed; None if none has any."""
+    """Sum descriptor-bin data across images.
+
+    Args:
+        bins_list: Per-image mappings from :func:`read_desc_bins`, including
+            optional ``None`` or empty mappings.
+
+    Returns:
+        ``None`` when all entries are empty or ``None``. Otherwise, a new
+        mapping with the first nonempty mapping's keys. Each value contains
+        the sum of pair counts, signed sums and absolute sums for that key.
+        Keys present only in later mappings are ignored.
+
+    Raises:
+        KeyError: A later nonempty mapping lacks a key from the first.
+        ValueError: Array shapes cannot be broadcast for addition.
+    """
     bins_list = [b for b in bins_list if b]
     if not bins_list:
         return None
@@ -415,6 +642,25 @@ def _sorted_panel(
     title: str,
     **kwargs: Any,
 ) -> NDArray[Any]:
+    """Plot sorted values on a logarithmic y axis.
+
+    Args:
+        ax: Axes to modify.
+        values: One-dimensional values convertible to floats.
+        bottom: Positive lower y limit and clipping bound.
+        top: Upper clipping bound and requested axis limit.
+        ylabel: Y-axis label.
+        title: Panel title.
+        **kwargs: Styling arguments forwarded to ``ax.plot``.
+
+    Returns:
+        Sorted, unclipped float array. The drawn values are clipped to
+        ``[bottom, top]`` and plotted at x positions 1 through n; empty
+        input draws an empty line and sets x limits to ``(0, 1)``.
+
+    Raises:
+        ValueError: Values or logarithmic bounds are invalid.
+    """
     v = np.sort(np.asarray(values, dtype=float))
     ax.plot(np.arange(1, len(v) + 1), np.clip(v, bottom, top), **kwargs)
     log_axis(ax, "y", bottom, top)
@@ -431,12 +677,28 @@ def render_sorted(
     title: str,
     rows: dict[str, list[dict[str, str]]],
 ) -> str:
-    """Writes the three sorted plots of 2021: for every keypoint of a, the
-    descriptor distance to the most similar descriptor of b with the second
-    most similar one in the same order; the pixel distances and the rotation
-    differences of the co-located pairs. rows is match_stats.read_rows()
-    output, possibly merged over images. Values outside an axis are drawn at
-    its ends."""
+    """Save sorted nearest-descriptor and co-located difference plots.
+
+    Args:
+        out_png: Destination image path.
+        title: Figure title.
+        rows: Mapping with ``nn_a`` rows containing numeric ``desc_dist``
+            and ``second_desc_dist``, and ``colocated`` rows containing
+            numeric ``pos_dist`` and ``ori_diff_deg``.
+
+    Returns:
+        ``out_png`` unchanged. The first panel plots both descriptor
+        distances in stable ascending order of best distance, clipping below
+        1 and above 1.2 times the maximum of 1, all best distances and finite
+        second distances. The other panels independently sort co-located
+        pixel distances and absolute rotation differences, clipping them to
+        their displayed logarithmic ranges. Empty row lists are supported.
+
+    Raises:
+        KeyError: A required mapping key or row column is missing.
+        ValueError: A numeric row value or plot limit is invalid.
+        OSError: The output cannot be saved.
+    """
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.8))
     nn = rows["nn_a"]
     best = np.array([float(r["desc_dist"]) for r in nn])
@@ -478,9 +740,20 @@ def render_sorted(
 
 
 def _bin_grids(values: ArrayLike) -> NDArray[Any]:
-    """The 128 descriptor values as 8 grids of 4 x 4 cells, one per
-    orientation bin, in VLFeat's order: element = 32 * row + 8 * column +
-    bin."""
+    """Reshape 128 descriptor elements into eight 4-by-4 grids.
+
+    Args:
+        values: Array-like containing exactly 128 values convertible to
+            floats, in VLFeat element order.
+
+    Returns:
+        Float array of shape ``(8, 4, 4)`` where
+        ``result[bin, row, column]`` is the input element at
+        ``32 * row + 8 * column + bin``.
+
+    Raises:
+        ValueError: Values cannot be converted or reshaped to 128 elements.
+    """
     return np.asarray(values, dtype=float).reshape(4, 4, 8).transpose(2, 0, 1)
 
 
@@ -489,11 +762,27 @@ def render_desc_bins(
     title: str,
     bins: dict[str, tuple[int, NDArray[Any], NDArray[Any]]],
 ) -> str:
-    """Writes the 2021 descriptor heat maps: per orientation bin, the 4 x 4
-    cells of the descriptor with the mean difference b - a of co-located
-    pairs. Rows: mean absolute and mean signed difference of the pairs with
-    the same orientation, and mean absolute difference of all co-located
-    pairs."""
+    """Save 4-by-4 descriptor difference heatmaps for eight orientations.
+
+    Args:
+        out_png: Destination image path.
+        title: Figure title.
+        bins: Mapping as returned by :func:`read_desc_bins`. The
+            ``same_orientation`` and ``colocated`` entries each contain a
+            pair count and signed and absolute sum arrays of length 128.
+
+    Returns:
+        ``out_png`` unchanged. The three rows show mean absolute difference
+        for same-orientation pairs, mean signed difference for those pairs,
+        and mean absolute difference for all co-located pairs. Sums are
+        divided by ``max(pairs, 1)``. Missing subsets use zero counts and
+        arrays. The signed color scale is symmetric about zero; each row's
+        color limit has a minimum magnitude of 1e-6.
+
+    Raises:
+        ValueError: A sum cannot be reshaped into 128 descriptor elements.
+        OSError: The output cannot be saved.
+    """
     rows = [("same_orientation", "abs", "same orientation, mean |b - a|"),
             ("same_orientation", "signed", "same orientation, mean b - a"),
             ("colocated", "abs", "all co-located, mean |b - a|")]
@@ -525,8 +814,17 @@ def render_desc_bins(
 
 
 def heatmap_cell(width: int, height: int) -> int:
-    """Cell size in pixels for about 32 cells along the long side."""
-    return max(4, int(round(max(width, height) / 32)))
+    """Calculate the square heatmap cell size in pixels.
+
+    Args:
+        width: Image width in pixels.
+        height: Image height in pixels.
+
+    Returns:
+        ``max(4, int(round(max(width, height) / 32)))``. Python's usual
+        round-to-even behavior applies at half-integer values.
+    """
+    return max(4, round(max(width, height) / 32))
 
 
 def _cell_stat(
@@ -535,6 +833,24 @@ def _cell_stat(
     ncells: int,
     stat: Callable[[NDArray[Any]], float],
 ) -> NDArray[Any]:
+    """Apply a statistic to values grouped by flattened cell index.
+
+    Args:
+        idx: One-dimensional integer cell indices aligned with ``values``.
+        values: One-dimensional values to group.
+        ncells: Number of output cells.
+        stat: Callable receiving each nonempty cell's values and returning a
+            scalar suitable for a float array.
+
+    Returns:
+        Float array of length ``ncells`` with each occupied cell set to
+        ``stat`` of its values and unoccupied cells set to NaN. Values within
+        each group retain their input order. Empty input yields all NaNs.
+
+    Raises:
+        IndexError: Indices are out of range or values do not align with idx.
+        ValueError: A result cannot be assigned to the float array.
+    """
     grid = np.full(ncells, np.nan)
     order = np.argsort(idx, kind="stable")
     cells, starts = np.unique(idx[order], return_index=True)
@@ -546,6 +862,22 @@ def _cell_stat(
 def _log_colorbar(
     fig: Figure, im: AxesImage, ax: Axes, vmin: float, vmax: float
 ) -> None:
+    """Add a horizontal logarithmic colorbar with power-of-ten ticks.
+
+    Args:
+        fig: Figure receiving the colorbar.
+        im: Image providing the color mapping.
+        ax: Axes associated with the colorbar.
+        vmin: Positive lower bound for tick selection.
+        vmax: Positive upper bound for tick selection.
+
+    Side Effects:
+        Adds a horizontal colorbar and labels only powers of ten within the
+        inclusive bounds, using general-format numeric labels.
+
+    Raises:
+        ValueError: A bound is nonpositive.
+    """
     bar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.02,
                        orientation="horizontal")
     ticks = [10.0 ** k for k in range(math.floor(math.log10(vmin)),
@@ -561,12 +893,31 @@ def render_image_heatmap(
     out_png: str,
     title: str = "",
 ) -> str:
-    """Writes heat maps over the input image, by the position of a's
-    keypoint of every co-located pair: the share of pairs whose orientation
-    differs (agreement level "position"), and the 90th percentile of the
-    rotation difference and of the descriptor distance, on logarithmic colour
-    scales. Cells without pairs stay empty. pairs is read_pairs()
-    output."""
+    """Save per-cell pair statistics overlaid on the input image.
+
+    Args:
+        pgm: Input image path, passed to :func:`read_pgm`.
+        pairs: Aligned one-dimensional arrays from :func:`read_pairs`,
+            containing ``a_x``, ``a_y``, ``level``, ``ori_diff_deg`` and
+            ``desc_dist``.
+        out_png: Destination image path.
+        title: Text prepended to the figure title.
+
+    Returns:
+        ``out_png`` unchanged. Positions are assigned by floor division by
+        :func:`heatmap_cell` and clipped to the image's cell grid. The three
+        panels show the fraction with ``level == 0``, the 90th percentile of
+        absolute rotation difference, and the 90th percentile of descriptor
+        distance. Empty cells remain NaN. Rotation uses a logarithmic color
+        scale from 0.01 to 180; descriptor distance uses one from 1 to
+        ``max(10, all descriptor distances)``. Values are clipped to each
+        displayed scale. An empty set of pairs produces empty cells.
+
+    Raises:
+        OSError: The image cannot be read or output cannot be saved.
+        KeyError: A required pair array is absent.
+        ValueError: Image or array shapes, or numeric plot data, are invalid.
+    """
     image = read_pgm(pgm)
     h, w = image.shape
     cell = heatmap_cell(w, h)
@@ -578,6 +929,7 @@ def render_image_heatmap(
     desc = pairs["desc_dist"]
 
     def p90(v: NDArray[Any]) -> float:
+        """Return the NumPy 0.9 quantile of a nonempty cell's values."""
         return np.quantile(v, 0.9)
 
     panels = [
