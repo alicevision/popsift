@@ -51,6 +51,8 @@ import csv
 import json
 import math
 import os
+from collections.abc import Callable
+from typing import Any
 
 # The tolerances of the agreement levels, passed to popsift-compareSiftFiles:
 # a co-located pair has the same orientation if the orientations differ by at
@@ -124,12 +126,12 @@ METRICS = {
 QUANTILES = (("median", 0.5), ("p90", 0.9), ("p99", 0.99))
 
 
-def read_csv(path):
+def read_csv(path: str | os.PathLike[str]) -> list[dict[str, str]]:
     with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
-def read_rows(pair_dir):
+def read_rows(pair_dir: str | os.PathLike[str]) -> dict[str, list[dict[str, str]]]:
     """The rows of a pair folder by source, including "same_orientation"
     and "similar_descriptor", the co-located pairs that reach these levels.
 
@@ -147,7 +149,7 @@ def read_rows(pair_dir):
     return rows
 
 
-def metric_values(rows, key):
+def metric_values(rows: dict[str, list[dict[str, str]]], key: str) -> list[float]:
     """The values of a metric from read_rows() output."""
     source, column = METRICS[key][0], METRICS[key][1]
     values = [float(r[column]) for r in rows[source]]
@@ -156,7 +158,7 @@ def metric_values(rows, key):
     return values
 
 
-def _nn_agreement(nn_rows):
+def _nn_agreement(nn_rows: list[dict[str, str]]) -> tuple[float | None, int]:
     """Share of the queries with a co-located keypoint whose descriptor
     nearest neighbour is that keypoint, and the number of such queries."""
     paired = [r for r in nn_rows if int(r["colocated_index"]) >= 0]
@@ -166,7 +168,7 @@ def _nn_agreement(nn_rows):
     return agree / len(paired), len(paired)
 
 
-def _nn_in_place(nn_rows):
+def _nn_in_place(nn_rows: list[dict[str, str]]) -> tuple[int, int]:
     """The number of queries whose descriptor nearest neighbour is within the
     pairing radius, and how many of them also pass Lowe's ratio test."""
     in_place = [r for r in nn_rows
@@ -179,7 +181,7 @@ def _nn_in_place(nn_rows):
     return len(in_place), distinctive
 
 
-def _merge_rows(per_image):
+def _merge_rows(per_image: list[dict[str, Any]]) -> dict[str, list[dict[str, str]]]:
     merged = {}
     for s in per_image:
         for source, rows in s["_rows"].items():
@@ -187,7 +189,7 @@ def _merge_rows(per_image):
     return merged
 
 
-def _quantile(sorted_values, q):
+def _quantile(sorted_values: list[float], q: float) -> float | None:
     """Linear interpolation between closest ranks, like numpy's default."""
     if not sorted_values:
         return None
@@ -197,7 +199,7 @@ def _quantile(sorted_values, q):
     return sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * (pos - lo)
 
 
-def describe(values, edges):
+def describe(values: list[float], edges: list[float]) -> dict[str, Any]:
     """Summary statistics and a histogram of a list of numbers."""
     v = sorted(values)
     out = {"n": len(v)}
@@ -224,7 +226,7 @@ def describe(values, edges):
     return out
 
 
-def _json_num(x):
+def _json_num(x: float) -> str | float:
     if x == math.inf:
         return "inf"
     if x == -math.inf:
@@ -232,7 +234,7 @@ def _json_num(x):
     return x
 
 
-def image_stats(pair_dir):
+def image_stats(pair_dir: str | os.PathLike[str]) -> dict[str, Any]:
     """Statistics of one image from the files in pair_dir."""
     rows = read_rows(pair_dir)
     only_a = read_csv(os.path.join(pair_dir, "only_a.csv"))
@@ -241,11 +243,11 @@ def image_stats(pair_dir):
                   len(rows["colocated"]) + len(only_b))
 
 
-def _share(part, whole):
+def _share(part: int, whole: int) -> float | None:
     return part / whole if whole else None
 
 
-def _stats(rows, n_a, n_b):
+def _stats(rows: dict[str, list[dict[str, str]]], n_a: int, n_b: int) -> dict[str, Any]:
     n_c = len(rows["colocated"])
     n_o = len(rows["same_orientation"])
     n_d = len(rows["similar_descriptor"])
@@ -275,7 +277,7 @@ def _stats(rows, n_a, n_b):
     }
 
 
-def set_stats(per_image):
+def set_stats(per_image: list[dict[str, Any]]) -> dict[str, Any]:
     """Statistics of a set: pooled over all pairs, and spread over images.
 
     per_image is a list of image_stats() results.
@@ -284,7 +286,7 @@ def set_stats(per_image):
     n_b = sum(s["counts"]["b"] for s in per_image)
     total = _stats(_merge_rows(per_image), n_a, n_b)
 
-    def spread(getter):
+    def spread(getter: Callable[[dict[str, Any]], float | None]) -> dict[str, float | None]:
         values = sorted(x for x in (getter(s) for s in per_image)
                         if x is not None)
         if not values:
@@ -307,9 +309,15 @@ def set_stats(per_image):
     return total
 
 
-def check_limits(stats, min_recall=None, min_precision=None,
-                 min_ori_agreement=None, min_desc_agreement=None,
-                 max_desc_dist=None, min_nn_agreement=None):
+def check_limits(
+    stats: dict[str, Any],
+    min_recall: float | None = None,
+    min_precision: float | None = None,
+    min_ori_agreement: float | None = None,
+    min_desc_agreement: float | None = None,
+    max_desc_dist: float | None = None,
+    min_nn_agreement: float | None = None,
+) -> list[str]:
     """Returns the list of limits an image (or set) violates.
 
     None or a negative value disables a limit. The descriptor distance limit
@@ -347,7 +355,7 @@ def check_limits(stats, min_recall=None, min_precision=None,
 
 # --- formatting ---------------------------------------------------------------
 
-def _fmt(x, digits=3):
+def _fmt(x: float | int | None, digits: int = 3) -> str:
     if x is None:
         return "-"
     if isinstance(x, int):
@@ -355,7 +363,7 @@ def _fmt(x, digits=3):
     return f"{x:.{digits}f}"
 
 
-def one_line(stats):
+def one_line(stats: dict[str, Any]) -> str:
     """A short console summary of image or set statistics."""
     c = stats["counts"]
     m = stats["metrics"]
@@ -388,7 +396,7 @@ CSV_COLUMNS = (
 )
 
 
-def _csv_row(name, stats):
+def _csv_row(name: str, stats: dict[str, Any]) -> list[str | int]:
     c = stats["counts"]
     row = [name, c["a"], c["b"], c["colocated"], c["same_orientation"],
            c["similar_descriptor"],
@@ -401,11 +409,18 @@ def _csv_row(name, stats):
     return row
 
 
-def _public(stats):
+def _public(stats: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in stats.items() if not k.startswith("_")}
 
 
-def write_report(report_dir, run_a, run_b, set_name, images, total):
+def write_report(
+    report_dir: str,
+    run_a: str,
+    run_b: str,
+    set_name: str,
+    images: list[dict[str, Any]],
+    total: dict[str, Any],
+) -> None:
     """Writes summary.csv, summary.json and report.md into report_dir.
 
     images is a list of dicts with 'name', 'input' (image path), 'pair_dir'
@@ -486,7 +501,7 @@ def write_report(report_dir, run_a, run_b, set_name, images, total):
         f.write(_markdown(report_dir, run_a, run_b, set_name, images, total))
 
 
-def _agreement_table(stats):
+def _agreement_table(stats: dict[str, Any]) -> list[str]:
     """The three indicators as a markdown table."""
     c = stats["counts"]
     return [
@@ -508,7 +523,14 @@ def _agreement_table(stats):
     ]
 
 
-def _markdown(report_dir, run_a, run_b, set_name, images, total):
+def _markdown(
+    report_dir: str,
+    run_a: str,
+    run_b: str,
+    set_name: str,
+    images: list[dict[str, Any]],
+    total: dict[str, Any],
+) -> str:
     out = [f"# {run_a} vs {run_b} on {set_name}", ""]
     out.append(f"a = `{run_a}`, b = `{run_b}`. Keypoints are paired by "
                "position and scale only (co-located). Recall = co-located / "

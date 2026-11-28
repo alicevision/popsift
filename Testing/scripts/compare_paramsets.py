@@ -25,6 +25,7 @@ import argparse
 import itertools
 import os
 import sys
+from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -32,11 +33,15 @@ import match_stats  # noqa: E402
 import popsift_compare as pc  # noqa: E402
 
 
-def _split(text):
+def _split(text: str) -> list[str]:
     return [s for s in (t.strip() for t in text.split(",")) if s]
 
 
-def _pairs_and_specs(parser, sets, baseline):
+def _pairs_and_specs(
+    parser: argparse.ArgumentParser,
+    sets: list[str],
+    baseline: str | None,
+) -> tuple[list[tuple[str, str]], list[str]]:
     """The pairs to compare and every set that must run."""
     if baseline:
         sets = [s for s in sets if s != baseline]
@@ -49,7 +54,12 @@ def _pairs_and_specs(parser, sets, baseline):
 class Collector:
     """Runs and compares the sets image by image and collects the results."""
 
-    def __init__(self, runner, specs, pairs):
+    def __init__(
+        self,
+        runner: pc.Runner,
+        specs: list[str],
+        pairs: list[tuple[str, str]],
+    ) -> None:
         self.runner = runner
         self.specs = specs
         self.pairs = pairs
@@ -58,7 +68,12 @@ class Collector:
         self.counts = {s: [] for s in specs}
         self.failures = []
 
-    def image_set(self, tools, images, work_dir):
+    def image_set(
+        self,
+        tools: dict[str, Any],
+        images: str,
+        work_dir: str,
+    ) -> None:
         """Runs and compares every image of one image set or folder."""
         name, folder = pc.resolve_images(tools, images)
         files = pc.find_images(folder)
@@ -74,7 +89,14 @@ class Collector:
                 os.path.normpath(rel), {}).get("allow_empty"))
             self.image(src, name, rel, set_dir, allow_empty)
 
-    def image(self, src, name, rel, set_dir, allow_empty):
+    def image(
+        self,
+        src: str,
+        name: str,
+        rel: str,
+        set_dir: str,
+        allow_empty: bool,
+    ) -> None:
         """Runs every set on one image and compares the pairs."""
         label = f"{name}: {rel}"
         image_dir = os.path.join(set_dir,
@@ -87,13 +109,16 @@ class Collector:
                 self.failures.append(f"{label}: {s} failed")
             elif r is pc.SKIP:
                 self.failures.append(f"{label}: {s} skipped, no usable GPU")
-            else:
+            elif isinstance(r, pc.RunResult):
                 self.counts[s].append(r.count)
-        runs = {s: r for s, r in runs.items() if r is not pc.SKIP}
+        runs = {s: r for s, r in runs.items()
+                if isinstance(r, pc.RunResult)}
         for a, b in self.pairs:
             if runs.get(a) is None or runs.get(b) is None:
                 continue
-            res = self.runner.compare(runs[a], runs[b], image_dir, -1.0,
+            run_a = runs[a]
+            run_b = runs[b]
+            res = self.runner.compare(run_a, run_b, image_dir, -1.0,
                                       allow_empty)
             if res.stats is None:
                 self.failures.append(f"{label}: comparing {a} with {b} failed")
@@ -103,7 +128,7 @@ class Collector:
                      "pair_dir": res.pair_dir, "stats": res.stats})
 
 
-def _print_counts(specs, counts):
+def _print_counts(specs: list[str], counts: dict[str, list[int]]) -> None:
     print("\nKeypoints per image (mean):")
     for s in specs:
         c = counts[s]
@@ -111,7 +136,7 @@ def _print_counts(specs, counts):
         print(f"  {s:24} {mean:>8}   ({len(c)} image(s))")
 
 
-def _pair_line(pair, label_w, total):
+def _pair_line(pair: str, label_w: int, total: dict[str, Any]) -> str:
     """One row of the summary table."""
     m = total["metrics"]
     f = match_stats._fmt
@@ -128,7 +153,12 @@ def _pair_line(pair, label_w, total):
             f"{f(total['nn_agreement_b']):>8}")
 
 
-def _summarize(pairs, results, work_dir, images):
+def _summarize(
+    pairs: list[tuple[str, str]],
+    results: dict[tuple[str, str], list[dict[str, Any]]],
+    work_dir: str,
+    images: str,
+) -> None:
     """Prints the table of all pairs and writes their reports and plots."""
     print("\nCo-located keypoints of A vs B, pooled over all images "
           "(recall = co-located/B, precision = co-located/A; rotation "
@@ -173,13 +203,13 @@ def _summarize(pairs, results, work_dir, images):
           "co-located keypoints whose most\n   similar descriptor in the "
           "other run is their co-located keypoint)")
     print(f"\nReports: {work_dir}/report_<A>__vs__<B>/report.md")
-    if len(series) > 1:
+    if len(series) > 1 and plotting is not None:
         out = os.path.join(work_dir, "cdf_all_pairs.png")
         plotting.render_cdfs(out, f"All pairs on {images}", series)
         print(f"All pairs in one plot: {out}")
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,

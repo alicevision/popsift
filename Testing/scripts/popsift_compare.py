@@ -45,10 +45,13 @@ import argparse
 import json
 import os
 import re
+
 # Runs the configured test binaries, never through a shell.
 import subprocess  # nosec B404
 import sys
 import time
+from collections.abc import Iterable
+from typing import Any, Literal
 
 import match_stats
 
@@ -70,7 +73,7 @@ class CompareError(Exception):
 
 # --- configuration ------------------------------------------------------------
 
-def load_tools(path):
+def load_tools(path: str | os.PathLike[str]) -> dict[str, Any]:
     """Reads the popsift-testing-config.json that CMake generated."""
     try:
         with open(path, encoding="utf-8") as f:
@@ -86,7 +89,7 @@ def load_tools(path):
     return tools
 
 
-def find_tools_file(build_dir):
+def find_tools_file(build_dir: str | os.PathLike[str]) -> str:
     """Finds popsift-testing-config.json in a build directory."""
     path = os.path.join(build_dir, TOOLS_FILE)
     if not os.path.exists(path):
@@ -95,7 +98,7 @@ def find_tools_file(build_dir):
     return path
 
 
-def print_list(tools):
+def print_list(tools: dict[str, Any]) -> None:
     """Prints the parameter sets and image sets that tools knows about."""
     paramsets = load_paramsets(tools["paramsets"])
     print("Parameter sets (Testing/paramsets.json):")
@@ -108,21 +111,21 @@ def print_list(tools):
         print(f"  {name:18} {folder}")
 
 
-def load_paramsets(path):
+def load_paramsets(path: str | os.PathLike[str]) -> dict[str, dict[str, Any]]:
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     return {name: entry for name, entry in data.items()
             if not name.startswith("_")}
 
 
-def _option_name(arg):
+def _option_name(arg: str) -> str:
     if not arg.startswith("--"):
         raise CompareError(f"parameter sets must use --name or --name=value, "
                            f"not '{arg}'")
     return arg[2:].split("=", 1)[0]
 
 
-def resolve_paramset(paramsets, spec):
+def resolve_paramset(paramsets: dict[str, dict[str, Any]], spec: str) -> list[str]:
     """Returns the popsift-demo arguments of a set name with overrides."""
     name, *overrides = spec.split("@")
     if name not in paramsets or paramsets[name].get("abstract"):
@@ -131,7 +134,7 @@ def resolve_paramset(paramsets, spec):
         raise CompareError(f"unknown parameter set '{name}'. Known sets: "
                            f"vlfeat, {known}")
 
-    def collect(n, seen):
+    def collect(n: str, seen: frozenset[str]) -> dict[str, str]:
         if n in seen:
             raise CompareError(f"parameter set '{n}' inherits from itself")
         entry = paramsets.get(n)
@@ -151,7 +154,7 @@ def resolve_paramset(paramsets, spec):
     return list(options.values())
 
 
-def resolve_images(tools, name_or_dir):
+def resolve_images(tools: dict[str, Any], name_or_dir: str) -> tuple[str, str]:
     """Returns (name, folder) for an image set name or a folder."""
     sets = tools["image_sets"]
     if name_or_dir in sets:
@@ -165,7 +168,7 @@ def resolve_images(tools, name_or_dir):
                        "Testing/datasets/README.md.")
 
 
-def find_images(folder):
+def find_images(folder: str | os.PathLike[str]) -> list[str]:
     """The .pgm/.ppm files in a folder, sorted. Its subfolders are image
     sets of their own."""
     return sorted(os.path.join(folder, f) for f in os.listdir(folder)
@@ -176,7 +179,7 @@ def find_images(folder):
 EXPECTATIONS_FILE = "expectations.json"
 
 
-def load_expectations(folder):
+def load_expectations(folder: str | os.PathLike[str]) -> dict[str, dict[str, Any]]:
     """Per-image expectations of an image set, keyed by relative path.
 
     An image set folder may contain expectations.json, e.g.
@@ -195,13 +198,13 @@ def load_expectations(folder):
     return {os.path.normpath(k): v for k, v in images.items()}
 
 
-def safe_name(text):
+def safe_name(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9._=+-]", "_", text)
 
 
 # --- images -------------------------------------------------------------------
 
-def _read_pnm(path):
+def _read_pnm(path: str | os.PathLike[str]) -> tuple[str, int, int, int, list[int]]:
     """Reads a P2/P3/P5/P6 file. Returns (magic, width, height, maxval, data)."""
     with open(path, "rb") as f:
         raw = f.read()
@@ -241,7 +244,7 @@ def _read_pnm(path):
     return magic, width, height, maxval, data
 
 
-def to_gray_pgm(src, dest):
+def to_gray_pgm(src: str | os.PathLike[str], dest: str | os.PathLike[str]) -> None:
     """Writes src as an 8-bit binary PGM, the only input VLFeat's CLI reads.
 
     Colour is converted to Rec. 709 luma of the gamma-encoded values, rounded
@@ -263,7 +266,7 @@ def to_gray_pgm(src, dest):
     os.replace(tmp, dest)
 
 
-def input_path(src, image_dir):
+def input_path(src: str, image_dir: str | os.PathLike[str]) -> str:
     """The binary 8-bit PGM that the runs read: src itself if it is one,
     else the converted copy in image_dir."""
     if src.lower().endswith(".pgm"):
@@ -276,7 +279,7 @@ def input_path(src, image_dir):
     return os.path.join(image_dir, "input.pgm")
 
 
-def prepare_input(src, image_dir):
+def prepare_input(src: str, image_dir: str | os.PathLike[str]) -> str:
     """Returns input_path(), converting src first if needed."""
     dest = input_path(src, image_dir)
     if dest != src and (not os.path.exists(dest)
@@ -288,7 +291,11 @@ def prepare_input(src, image_dir):
 
 # --- running ------------------------------------------------------------------
 
-def run_command(cmd, cwd, log_path):
+def run_command(
+    cmd: list[str],
+    cwd: str | os.PathLike[str],
+    log_path: str | os.PathLike[str],
+) -> tuple[int, str, float]:
     """Runs cmd in cwd, prints it and writes its output to log_path."""
     print("   " + " ".join(_quote(c) for c in cmd), flush=True)
     start = time.monotonic()
@@ -306,16 +313,16 @@ def run_command(cmd, cwd, log_path):
     return proc.returncode, output, seconds
 
 
-def _quote(text):
+def _quote(text: str) -> str:
     return f'"{text}"' if (" " in text or text == "") else text
 
 
-def sort_features(src, dest):
+def sort_features(src: str | os.PathLike[str], dest: str | os.PathLike[str]) -> int:
     """Sorts feature lines like 'sort -n': by x, then by the whole line."""
     with open(src, encoding="utf-8", errors="replace") as f:
         lines = [line for line in f if line.strip()]
 
-    def key(line):
+    def key(line: str) -> tuple[float, str]:
         try:
             return (float(line.split()[0]), line)
         except ValueError:
@@ -328,7 +335,14 @@ def sort_features(src, dest):
 
 
 class RunResult:
-    def __init__(self, spec, features, count, seconds, workdir):
+    def __init__(
+        self,
+        spec: str,
+        features: str,
+        count: int,
+        seconds: float | None,
+        workdir: str,
+    ) -> None:
         self.spec = spec
         self.features = features    # sorted feature file
         self.count = count          # number of features
@@ -340,11 +354,11 @@ SORTED_FEATURES = "features-sorted.txt"
 SKIPPED_MARKER = "skipped.txt"
 
 
-def run_dir(image_dir, spec):
+def run_dir(image_dir: str | os.PathLike[str], spec: str) -> str:
     return os.path.join(image_dir, safe_name(spec))
 
 
-def load_run(spec, image_dir):
+def load_run(spec: str, image_dir: str | os.PathLike[str]) -> RunResult | None:
     """The RunResult of an earlier run on this image, or None."""
     workdir = run_dir(image_dir, spec)
     path = os.path.join(workdir, SORTED_FEATURES)
@@ -358,13 +372,13 @@ def load_run(spec, image_dir):
 class Runner:
     """Runs vlfeat or popsift parameter sets on images, once per pair."""
 
-    def __init__(self, tools):
+    def __init__(self, tools: dict[str, Any]) -> None:
         self.tools = tools
         self.paramsets = load_paramsets(tools["paramsets"])
         self._cache = {}
         self._gpu = None
 
-    def check(self, specs, compare=True):
+    def check(self, specs: Iterable[str], compare: bool = True) -> None:
         """Fails early if a run cannot work, before any image is processed."""
         needed = {"compare_sift_files"} if compare else set()
         for spec in specs:
@@ -386,7 +400,7 @@ class Runner:
                 raise CompareError(f"{path or key} does not exist. Build it "
                                    f"with: {hints[key]}")
 
-    def gpu_available(self):
+    def gpu_available(self) -> tuple[bool, str]:
         """Runs popsift-gpu-probe once. Returns (usable, its message)."""
         if self._gpu is None:
             try:
@@ -403,7 +417,12 @@ class Runner:
             self._gpu = (proc.returncode == 0, message)
         return self._gpu
 
-    def run(self, spec, pgm, image_dir):
+    def run(
+        self,
+        spec: str,
+        pgm: str,
+        image_dir: str,
+    ) -> RunResult | None | Literal[77]:
         """Runs spec on pgm. Returns a RunResult, None if the run failed,
         or SKIP if spec needs a GPU and there is none."""
         cache_key = (spec, pgm)
@@ -451,7 +470,14 @@ class Runner:
         self._cache[cache_key] = result
         return result
 
-    def compare(self, a, b, image_dir, max_avg_dist, allow_empty=False):
+    def compare(
+        self,
+        a: RunResult,
+        b: RunResult,
+        image_dir: str,
+        max_avg_dist: float,
+        allow_empty: bool = False,
+    ) -> CompareResult:
         """Compares run a against run b. Returns a CompareResult.
 
         allow_empty accepts two runs that both found no features.
@@ -489,12 +515,20 @@ PAIR_FILES = ("colocated.csv", "only_a.csv", "only_b.csv",
               "desc_nn_a.csv", "desc_nn_b.csv")
 
 
-def compare_dir(image_dir, spec_a, spec_b):
+def compare_dir(
+    image_dir: str | os.PathLike[str],
+    spec_a: str,
+    spec_b: str,
+) -> str:
     return os.path.join(image_dir,
                         f"{safe_name(spec_a)}__vs__{safe_name(spec_b)}")
 
 
-def clear_compare_dir(image_dir, spec_a, spec_b):
+def clear_compare_dir(
+    image_dir: str | os.PathLike[str],
+    spec_a: str,
+    spec_b: str,
+) -> str:
     """Creates compare_dir() and removes the pair files of an earlier
     comparison, which the set report would otherwise pick up."""
     outdir = compare_dir(image_dir, spec_a, spec_b)
@@ -506,14 +540,20 @@ def clear_compare_dir(image_dir, spec_a, spec_b):
 
 
 class CompareResult:
-    def __init__(self, passed, avg, pair_dir, stats):
+    def __init__(
+        self,
+        passed: bool,
+        avg: float | None,
+        pair_dir: str,
+        stats: dict[str, Any] | None,
+    ) -> None:
         self.passed = passed          # the compare tool succeeded
         self.avg = avg                # average best-match descriptor distance
         self.pair_dir = pair_dir      # colocated.csv, only_a.csv, only_b.csv
         self.stats = stats            # match_stats.image_stats(), or None
 
 
-def load_plotting():
+def load_plotting() -> Any | None:
     """The optional plotting module, or None without numpy and matplotlib."""
     if _ANALYSIS_DIR not in sys.path:
         sys.path.insert(0, _ANALYSIS_DIR)
@@ -536,19 +576,19 @@ SKIP = 77
 class ImageSet:
     """The images of a set and where their outputs go."""
 
-    def __init__(self, tools, images, work_dir):
+    def __init__(self, tools: dict[str, Any], images: str, work_dir: str) -> None:
         self.name, self.folder = resolve_images(tools, images)
         self.dir = os.path.join(work_dir,
                                 safe_name(self.name.replace("/", "_")))
         self.expectations = load_expectations(self.folder)
 
-    def files(self):
+    def files(self) -> list[str]:
         files = find_images(self.folder)
         if not files:
             raise CompareError(f"no .pgm/.ppm images in {self.folder}")
         return files
 
-    def find(self, key):
+    def find(self, key: str) -> str:
         """The image named key: its path relative to the set, with or
         without extension, or its file name without extension."""
         files = self.files()
@@ -560,24 +600,33 @@ class ImageSet:
             raise CompareError(f"{what} named '{key}' in {self.folder}")
         return found[0]
 
-    def rel(self, src):
+    def rel(self, src: str) -> str:
         return os.path.relpath(src, self.folder)
 
-    def image_dir(self, src):
+    def image_dir(self, src: str) -> str:
         """The work directory of one image, named after it."""
         return os.path.join(self.dir,
                             safe_name(os.path.splitext(self.rel(src))[0]))
 
-    def allow_empty(self, src):
+    def allow_empty(self, src: str) -> bool:
         expect = self.expectations.get(os.path.normpath(self.rel(src)), {})
         return bool(expect.get("allow_empty"))
 
-    def report_dir(self, run_a, run_b):
+    def report_dir(self, run_a: str, run_b: str) -> str:
         return os.path.join(self.dir,
                             f"report_{safe_name(run_a)}__vs__{safe_name(run_b)}")
 
 
-def compare_image(runner, imgset, src, a, b, max_avg_dist, limits, plotting):
+def compare_image(
+    runner: Runner,
+    imgset: ImageSet,
+    src: str,
+    a: RunResult,
+    b: RunResult,
+    max_avg_dist: float,
+    limits: dict[str, float],
+    plotting: Any | None,
+) -> tuple[dict[str, Any] | None, bool]:
     """Compares the runs a and b of one image and prints the verdict.
 
     Returns the report entry of the image (None if the comparison produced
@@ -623,7 +672,13 @@ def compare_image(runner, imgset, src, a, b, max_avg_dist, limits, plotting):
     return entry, passed
 
 
-def render_differences(plotting, out_dir, title, rows, desc_bins):
+def render_differences(
+    plotting: Any,
+    out_dir: str,
+    title: str,
+    rows: dict[str, list[dict[str, str]]],
+    desc_bins: list[Any],
+) -> None:
     """Writes sorted.png and, if desc_bins.csv exists, descriptor_bins.png
     (the plots of the 2021 comparison scripts) into out_dir."""
     plotting.render_sorted(os.path.join(out_dir, "sorted.png"), title, rows)
@@ -633,7 +688,13 @@ def render_differences(plotting, out_dir, title, rows, desc_bins):
             os.path.join(out_dir, "descriptor_bins.png"), title, bins)
 
 
-def write_set_report(imgset, run_a, run_b, reported, plotting):
+def write_set_report(
+    imgset: ImageSet,
+    run_a: str,
+    run_b: str,
+    reported: list[dict[str, Any]],
+    plotting: Any | None,
+) -> None:
     """Writes the report of the set over the reported images."""
     report_dir = imgset.report_dir(run_a, run_b)
     total = match_stats.set_stats([r["stats"] for r in reported])
@@ -655,7 +716,7 @@ def write_set_report(imgset, run_a, run_b, reported, plotting):
     print(f"Report: {report_dir}/report.md (also summary.csv, summary.json)")
 
 
-def plotting_or_note(plots):
+def plotting_or_note(plots: bool) -> Any | None:
     plotting = load_plotting() if plots else None
     if plots and plotting is None:
         print("Note: install numpy and matplotlib (Testing/analysis/"
@@ -663,8 +724,17 @@ def plotting_or_note(plots):
     return plotting
 
 
-def compare_image_set(tools, images, run_a, run_b, work_dir, max_avg_dist,
-                      limits=None, plots=True, only=None):
+def compare_image_set(
+    tools: dict[str, Any],
+    images: str,
+    run_a: str,
+    run_b: str,
+    work_dir: str,
+    max_avg_dist: float,
+    limits: dict[str, float] | None = None,
+    plots: bool = True,
+    only: str | None = None,
+) -> int:
     """Runs and compares a and b on every image of a set, or only on the
     image named only. Writes the set report."""
     imgset = ImageSet(tools, images, work_dir)
@@ -694,7 +764,7 @@ def compare_image_set(tools, images, run_a, run_b, work_dir, max_avg_dist,
             continue
         a = runner.run(run_a, pgm, image_dir)
         b = runner.run(run_b, pgm, image_dir)
-        if SKIP in (a, b):
+        if a is SKIP or b is SKIP:
             print(f"SKIPPED {rel}: no usable GPU")
             skipped.append(rel)
             continue
@@ -703,8 +773,11 @@ def compare_image_set(tools, images, run_a, run_b, work_dir, max_avg_dist,
                   f"(see {image_dir})")
             failed.append(rel)
             continue
-        entry, passed = compare_image(runner, imgset, src, a, b, max_avg_dist,
-                                      limits, plotting)
+        if isinstance(a, RunResult) and isinstance(b, RunResult):
+            entry, passed = compare_image(
+                runner, imgset, src, a, b, max_avg_dist, limits, plotting)
+        else:
+            continue
         if entry is not None:
             reported.append(entry)
         if not passed:
@@ -729,7 +802,13 @@ def compare_image_set(tools, images, run_a, run_b, work_dir, max_avg_dist,
 
 # --- single steps, one CTest test each ----------------------------------------
 
-def step_run(tools, images, key, spec, work_dir):
+def step_run(
+    tools: dict[str, Any],
+    images: str,
+    key: str,
+    spec: str,
+    work_dir: str,
+) -> int:
     """Runs one spec on one image."""
     imgset = ImageSet(tools, images, work_dir)
     runner = Runner(tools)
@@ -741,20 +820,29 @@ def step_run(tools, images, key, spec, work_dir):
     print(f"Running {spec} on {rel} of '{imgset.name}'")
     print(f"Work directory: {run_dir(image_dir, spec)}")
     result = runner.run(spec, prepare_input(src, image_dir), image_dir)
+    if isinstance(result, RunResult):
+        print(f"PASSED {spec} on {rel}: {result.count} features in "
+              f"{result.seconds:.2f}s")
+        return 0
     if result is SKIP:
         print(f"SKIPPED {spec} on {rel}: no usable GPU")
         return SKIP
-    if result is None:
-        print(f"FAILED {spec} on {rel}: no features written, see "
-              f"{os.path.join(run_dir(image_dir, spec), 'log.txt')}")
-        return 1
-    print(f"PASSED {spec} on {rel}: {result.count} features in "
-          f"{result.seconds:.2f}s")
-    return 0
+    print(f"FAILED {spec} on {rel}: no features written, see "
+          f"{os.path.join(run_dir(image_dir, spec), 'log.txt')}")
+    return 1
 
 
-def step_compare(tools, images, key, run_a, run_b, work_dir, max_avg_dist,
-                 limits, plots):
+def step_compare(
+    tools: dict[str, Any],
+    images: str,
+    key: str,
+    run_a: str,
+    run_b: str,
+    work_dir: str,
+    max_avg_dist: float,
+    limits: dict[str, float],
+    plots: bool,
+) -> int:
     """Compares the earlier runs a and b of one image."""
     imgset = ImageSet(tools, images, work_dir)
     runner = Runner(tools)
@@ -782,7 +870,14 @@ def step_compare(tools, images, key, run_a, run_b, work_dir, max_avg_dist,
     return 0 if passed else 1
 
 
-def step_report(tools, images, run_a, run_b, work_dir, plots):
+def step_report(
+    tools: dict[str, Any],
+    images: str,
+    run_a: str,
+    run_b: str,
+    work_dir: str,
+    plots: bool,
+) -> int:
     """Writes the set report from the image comparisons that exist."""
     imgset = ImageSet(tools, images, work_dir)
     files = find_images(imgset.folder)
@@ -813,7 +908,7 @@ def step_report(tools, images, run_a, run_b, work_dir, plots):
     return 0
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
         epilog="Runs are 'vlfeat' or a parameter set from Testing/paramsets.json, "
