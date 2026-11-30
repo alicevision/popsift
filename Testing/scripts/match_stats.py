@@ -447,8 +447,32 @@ def _share(part: int, whole: int) -> float | None:
 
 
 def _minor(rows: dict[str, list[dict[str, str]]], level: str) -> int:
-    """The co-located pairs of the level whose position has a pair that
-    agrees further."""
+    """Count co-located pairs with a more-agreeing pair at the same position.
+
+    Agreement levels are ordered from least to most agreement:
+    ``"position"``, ``"orientation"``, then ``"descriptor"``. A row is
+    counted when its ``"agreement"`` equals ``level`` and its
+    ``"best_at_position"`` value is later in that order. Each matching row
+    contributes one to the count.
+
+    Args:
+        rows: Mapping containing a ``"colocated"`` list of row mappings.
+            Every row must have an ``"agreement"`` value. Rows whose
+            agreement equals ``level`` must also have a valid
+            ``"best_at_position"`` value.
+        level: Agreement level to count. Must be one of ``"position"``,
+            ``"orientation"``, or ``"descriptor"``.
+
+    Returns:
+        Number of rows at ``level`` whose ``"best_at_position"`` value
+        indicates a more-agreeing pair.
+
+    Raises:
+        KeyError: ``rows`` lacks ``"colocated"``, a row lacks
+            ``"agreement"``, or a matching row lacks ``"best_at_position"``.
+        ValueError: ``level`` is invalid, or a matching row's
+            ``"best_at_position"`` value is invalid.
+    """
     rank = LEVELS.index(level)
     return sum(1 for r in rows["colocated"] if r["agreement"] == level
                and LEVELS.index(r["best_at_position"]) > rank)
