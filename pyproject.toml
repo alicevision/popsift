@@ -26,3 +26,6 @@ dev = [
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+[tool.ty.environment]
+extra-paths = ["Testing/analysis"]
