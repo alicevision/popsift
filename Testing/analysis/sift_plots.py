@@ -67,7 +67,28 @@ PAIR_CLASSES = (
 
 
 def pair_class(row: dict[str, str]) -> str:
-    """The PAIR_CLASSES name of a row of colocated.csv."""
+    """Classify a co-located pair by agreement and best agreement at its position.
+
+    Args:
+        row: CSV row with an ``agreement`` level: ``"position"``,
+            ``"orientation"``, or ``"descriptor"``. For the first two
+            levels, optional ``best_at_position`` gives another agreement
+            level; if absent, it defaults to ``agreement``.
+
+    Returns:
+        A name in ``PAIR_CLASSES``. ``"descriptor"`` always returns
+        ``"agree"``, without inspecting ``best_at_position``. Otherwise,
+        ``"position"`` returns ``"orientation_differs"`` and
+        ``"orientation"`` returns ``"descriptor_differs"``. The suffix
+        ``"_minor"`` is appended exactly when ``best_at_position`` is higher
+        than ``agreement`` in the order position, orientation, descriptor.
+        Equal or lower levels produce no suffix.
+
+    Raises:
+        KeyError: ``agreement`` is missing.
+        ValueError: For a non-descriptor agreement, either the agreement or
+            the supplied ``best_at_position`` is not a level in ``LEVELS``.
+    """
     level = row["agreement"]
     if level == "descriptor":
         return "agree"
