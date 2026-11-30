@@ -446,7 +446,7 @@ def _share(part: int, whole: int) -> float | None:
     return part / whole if whole else None
 
 
-def _minor(rows, level):
+def _minor(rows: dict[str, list[dict[str, str]]], level: str) -> int:
     """The co-located pairs of the level whose position has a pair that
     agrees further."""
     rank = LEVELS.index(level)
