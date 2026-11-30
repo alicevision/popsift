@@ -108,14 +108,14 @@ class Viewer:
         self.drawn: NDArray[np.intp] | None = None  # indices of the pairs currently drawn, for clicks
 
         self.fig: Figure = plt.figure(figsize=(10, 8))
-        self.ax: Axes = self.fig.add_axes([0.05, 0.16, 0.9, 0.78])
+        self.ax: Axes = self.fig.add_axes((0.05, 0.16, 0.9, 0.78))
         _, lo, hi, init, _ = MODES[self.mode]
-        self.slider: Slider = Slider(self.fig.add_axes([0.42, 0.06, 0.45, 0.03]),
+        self.slider: Slider = Slider(self.fig.add_axes((0.42, 0.06, 0.45, 0.03)),
                                      "threshold", lo, hi, valinit=init)
-        self.radio: RadioButtons = RadioButtons(self.fig.add_axes([0.02, 0.01, 0.22, 0.12]),
+        self.radio: RadioButtons = RadioButtons(self.fig.add_axes((0.02, 0.01, 0.22, 0.12)),
                                                 list(MODES), active=list(MODES).index(self.mode))
-        self.prev_btn: Button = Button(self.fig.add_axes([0.42, 0.01, 0.06, 0.04]), "<")
-        self.next_btn: Button = Button(self.fig.add_axes([0.49, 0.01, 0.06, 0.04]), ">")
+        self.prev_btn: Button = Button(self.fig.add_axes((0.42, 0.01, 0.06, 0.04)), "<")
+        self.next_btn: Button = Button(self.fig.add_axes((0.49, 0.01, 0.06, 0.04)), ">")
 
         self.slider.on_changed(lambda _: self.draw())
         self.radio.on_clicked(self.set_mode)
@@ -250,9 +250,9 @@ class Viewer:
                           m[f"{side}_sigma"][d], m[f"{side}_ori_deg"][d],
                           color)
             ax.add_collection(LineCollection(
-                np.stack([np.stack([m["a_x"][d], m["a_y"][d]], axis=1),
-                          np.stack([m["b_x"][d], m["b_y"][d]], axis=1)],
-                         axis=1),
+                list(np.stack([np.stack([m["a_x"][d], m["a_y"][d]], axis=1),
+                               np.stack([m["b_x"][d], m["b_y"][d]], axis=1)],
+                              axis=1)),
                 colors="white", linewidths=0.8))
         entry = self.images[self.index]
         ax.set_title(f"[{self.index + 1}/{len(self.images)}] {entry['name']}: "

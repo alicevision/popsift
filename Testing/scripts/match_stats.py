@@ -446,6 +446,41 @@ def _share(part: int, whole: int) -> float | None:
     return part / whole if whole else None
 
 
+def _minor(rows: dict[str, list[dict[str, str]]], level: str) -> int:
+    """Count the co-located pairs of a level that are only a minor problem.
+
+    Agreement levels are ordered from least to most agreement:
+    ``"position"``, ``"orientation"``, then ``"descriptor"``. A row is
+    counted when its ``"agreement"`` equals ``level`` and its
+    ``"best_at_position"`` value is later in that order. Each matching row
+    contributes one to the count.
+
+    Args:
+        rows: Mapping containing a ``"colocated"`` list of row mappings.
+            Every row must have an ``"agreement"`` value. Rows whose
+            agreement equals ``level`` must also have a valid
+            ``"best_at_position"`` value.
+        level: Agreement level to count. Must be one of ``"position"``,
+            ``"orientation"``, or ``"descriptor"``.
+
+    Returns:
+        Number of rows at ``level`` whose ``"best_at_position"`` value
+        indicates that another pair agrees,
+
+    Raises:
+        KeyError: ``rows`` lacks ``"colocated"``, a row lacks
+            ``"agreement"``, or a matching row lacks ``"best_at_position"``.
+        ValueError: ``level`` is invalid, or a matching row's
+            ``"best_at_position"`` value is invalid.
+    """
+    rank = LEVELS.index(level)
+    return sum(
+        1
+        for r in rows["colocated"]
+        if r["agreement"] == level and LEVELS.index(r["best_at_position"]) > rank
+    )
+
+
 def _stats(rows: dict[str, list[dict[str, str]]], n_a: int, n_b: int) -> dict[str, Any]:
     """Build the common statistics structure from source rows and totals.
 
@@ -481,6 +516,8 @@ def _stats(rows: dict[str, list[dict[str, str]]], n_a: int, n_b: int) -> dict[st
             "similar_descriptor": n_d,
             "orientation_differs": n_c - n_o,
             "descriptor_differs": n_o - n_d,
+            "orientation_differs_minor": _minor(rows, "position"),
+            "descriptor_differs_minor": _minor(rows, "orientation"),
             "nn_in_place_a": in_place_a,
             "nn_distinctive_a": distinctive_a,
             "nn_in_place_b": in_place_b,
@@ -698,6 +735,8 @@ CSV_COLUMNS = [
     "colocated",
     "same_orientation",
     "similar_descriptor",
+    "orientation_differs_minor",
+    "descriptor_differs_minor",
     "recall",
     "precision",
     "ori_agreement",
@@ -727,6 +766,8 @@ def _csv_row(name: str, stats: dict[str, Any]) -> list[str | int]:
         c["colocated"],
         c["same_orientation"],
         c["similar_descriptor"],
+        c["orientation_differs_minor"],
+        c["descriptor_differs_minor"],
         _fmt(stats["recall"], 4),
         _fmt(stats["precision"], 4),
         _fmt(stats["ori_agreement"], 4),
@@ -820,6 +861,12 @@ def write_report(
             "descriptor_differs": "pairs with the same orientation without "
             "a similar descriptor: a strong hint at a "
             "difference in the descriptor extraction",
+            "orientation_differs_minor": "those of orientation_differs "
+            "where another pair at the same position (keypoint of run_a) "
+            "has the same orientation: a minor problem",
+            "descriptor_differs_minor": "those of descriptor_differs where "
+            "another pair at the same position has a similar descriptor: "
+            "a minor problem",
             "recall": "co-located / keypoints of run_b",
             "precision": "co-located / keypoints of run_a",
             "ori_agreement": "same orientation / co-located",
@@ -896,12 +943,25 @@ def _agreement_table(stats: dict[str, Any]) -> list[str]:
             f"same orientation | descriptor extraction |"
         ),
         (
-            f"| orientation differs | {c['orientation_differs']} | | "
-            f"descriptor extraction cannot be judged |"
+            f"| orientation differs, no agreement at this position | "
+            f"{c['orientation_differs'] - c['orientation_differs_minor']} | | "
+            f"orientation computation differs; descriptor extraction cannot be "
+            f"judged |"
         ),
         (
-            f"| same orientation, descriptor differs | "
-            f"{c['descriptor_differs']} | | suspect the descriptor extraction |"
+            f"| orientation differs, other orientations agree | "
+            f"{c['orientation_differs_minor']} | | minor: an orientation of "
+            f"only one run |"
+        ),
+        (
+            f"| same orientation, all descriptors at this position differ | "
+            f"{c['descriptor_differs'] - c['descriptor_differs_minor']} | | "
+            f"suspect the descriptor extraction |"
+        ),
+        (
+            f"| same orientation, this descriptor does not match, others "
+            f"match at this position | {c['descriptor_differs_minor']} | | "
+            f"minor |"
         ),
     ]
 
@@ -1003,12 +1063,13 @@ def _markdown(
     out.append(
         "| Image | a | b | co-located | recall | precision | "
         "same ori. | ori. agreement | similar desc. | "
-        "desc. agreement | median pixel dist. (px) | "
+        "desc. agreement | ori. differs (minor) | "
+        "desc. differs (minor) | median pixel dist. (px) | "
         "median \\|rot\\| (deg) | mean rot (deg) | "
         "median desc. dist. (L2), same ori. | "
         "nearest-desc. agreement a | nearest-desc. agreement b |"
     )
-    out.append("| --- " + "| ---: " * 15 + "|")
+    out.append("| --- " + "| ---: " * 17 + "|")
     for im in images:
         s = im["stats"]
         c = s["counts"]
@@ -1021,6 +1082,10 @@ def _markdown(
             f"{_fmt(s['ori_agreement'])} | "
             f"{c['similar_descriptor']} | "
             f"{_fmt(s['desc_agreement'])} | "
+            f"{c['orientation_differs']} "
+            f"({c['orientation_differs_minor']}) | "
+            f"{c['descriptor_differs']} "
+            f"({c['descriptor_differs_minor']}) | "
             f"{_fmt(m['pos_dist_px']['median'])} | "
             f"{_fmt(m['abs_ori_diff_deg']['median'], 2)} | "
             f"{_fmt(m['ori_diff_deg']['mean'], 2)} | "
