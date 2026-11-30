@@ -197,8 +197,10 @@ def pairs_from_csv(path: str | os.PathLike[str]) -> dict[str, NDArray[Any]]:
         ValueError: A numeric cell is invalid or agreement is not a level.
     """
     rows = read_rows(path)
-    out = {c: np.array([float(r[c]) for r in rows], dtype=np.float32)
-           for c in PAIR_COLUMNS}
+    out: dict[str, NDArray[Any]] = {
+        c: np.array([float(r[c]) for r in rows], dtype=np.float32)
+        for c in PAIR_COLUMNS
+    }
     out.update({c: np.array([int(r[c]) for r in rows], dtype=np.int32)
                 for c in PAIR_INDEX_COLUMNS})
     out["level"] = np.array([LEVELS.index(r["agreement"]) for r in rows],
@@ -274,7 +276,7 @@ def glyphs(
     seg = np.stack([np.stack([xs, ys], axis=1),
                     np.stack([xs + r * np.cos(t), ys + r * np.sin(t)], axis=1)],
                    axis=1)
-    lines = LineCollection(seg, colors=color, linewidths=lw)
+    lines = LineCollection(list(seg), colors=color, linewidths=lw)
     ax.add_collection(lines)
     return circles, lines
 
@@ -690,13 +692,13 @@ def merge_desc_bins(
         KeyError: A later nonempty mapping lacks a key from the first.
         ValueError: Array shapes cannot be broadcast for addition.
     """
-    bins_list = [b for b in bins_list if b]
-    if not bins_list:
+    nonempty_bins = [b for b in bins_list if b]
+    if not nonempty_bins:
         return None
-    return {k: (sum(b[k][0] for b in bins_list),
-                sum(b[k][1] for b in bins_list),
-                sum(b[k][2] for b in bins_list))
-            for k in bins_list[0]}
+    return {k: (sum(b[k][0] for b in nonempty_bins),
+                np.asarray(sum(b[k][1] for b in nonempty_bins)),
+                np.asarray(sum(b[k][2] for b in nonempty_bins)))
+            for k in nonempty_bins[0]}
 
 
 def _sorted_panel(

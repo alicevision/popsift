@@ -250,9 +250,9 @@ class Viewer:
                           m[f"{side}_sigma"][d], m[f"{side}_ori_deg"][d],
                           color)
             ax.add_collection(LineCollection(
-                np.stack([np.stack([m["a_x"][d], m["a_y"][d]], axis=1),
-                          np.stack([m["b_x"][d], m["b_y"][d]], axis=1)],
-                         axis=1),
+                list(np.stack([np.stack([m["a_x"][d], m["a_y"][d]], axis=1),
+                               np.stack([m["b_x"][d], m["b_y"][d]], axis=1)],
+                              axis=1)),
                 colors="white", linewidths=0.8))
         entry = self.images[self.index]
         ax.set_title(f"[{self.index + 1}/{len(self.images)}] {entry['name']}: "
