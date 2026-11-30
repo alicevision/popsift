@@ -447,7 +447,7 @@ def _share(part: int, whole: int) -> float | None:
 
 
 def _minor(rows: dict[str, list[dict[str, str]]], level: str) -> int:
-    """Count co-located pairs with a more-agreeing pair at the same position.
+    """Count the co-located pairs of a level that are only a minor problem.
 
     Agreement levels are ordered from least to most agreement:
     ``"position"``, ``"orientation"``, then ``"descriptor"``. A row is
@@ -465,7 +465,7 @@ def _minor(rows: dict[str, list[dict[str, str]]], level: str) -> int:
 
     Returns:
         Number of rows at ``level`` whose ``"best_at_position"`` value
-        indicates a more-agreeing pair.
+        indicates that another pair agrees,
 
     Raises:
         KeyError: ``rows`` lacks ``"colocated"``, a row lacks
@@ -474,8 +474,11 @@ def _minor(rows: dict[str, list[dict[str, str]]], level: str) -> int:
             ``"best_at_position"`` value is invalid.
     """
     rank = LEVELS.index(level)
-    return sum(1 for r in rows["colocated"] if r["agreement"] == level
-               and LEVELS.index(r["best_at_position"]) > rank)
+    return sum(
+        1
+        for r in rows["colocated"]
+        if r["agreement"] == level and LEVELS.index(r["best_at_position"]) > rank
+    )
 
 
 def _stats(rows: dict[str, list[dict[str, str]]], n_a: int, n_b: int) -> dict[str, Any]:
@@ -505,12 +508,12 @@ def _stats(rows: dict[str, list[dict[str, str]]], n_a: int, n_b: int) -> dict[st
     return {
         "counts": {
             "a": n_a,
-	    "b": n_b,
-	    "colocated": n_c,
+            "b": n_b,
+            "colocated": n_c,
             "only_a": n_a - n_c,
-	    "only_b": n_b - n_c,
+            "only_b": n_b - n_c,
             "same_orientation": n_o,
-	    "similar_descriptor": n_d,
+            "similar_descriptor": n_d,
             "orientation_differs": n_c - n_o,
             "descriptor_differs": n_o - n_d,
             "orientation_differs_minor": _minor(rows, "position"),
@@ -518,8 +521,8 @@ def _stats(rows: dict[str, list[dict[str, str]]], n_a: int, n_b: int) -> dict[st
             "nn_in_place_a": in_place_a,
             "nn_distinctive_a": distinctive_a,
             "nn_in_place_b": in_place_b,
-            "nn_distinctive_b": distinctive_b
-	},
+            "nn_distinctive_b": distinctive_b,
+        },
         "recall": _share(n_c, n_b),
         "precision": _share(n_c, n_a),
         "ori_agreement": _share(n_o, n_c),
@@ -722,7 +725,7 @@ _CSV_METRICS = (
     "desc_dist_l2",
     "same_ori_desc_dist_l2",
     "nn_a_pos_dist_px",
-    "nn_b_pos_dist_px"
+    "nn_b_pos_dist_px",
 )
 
 CSV_COLUMNS = [
@@ -763,7 +766,7 @@ def _csv_row(name: str, stats: dict[str, Any]) -> list[str | int]:
         c["colocated"],
         c["same_orientation"],
         c["similar_descriptor"],
-	c["orientation_differs_minor"],
+        c["orientation_differs_minor"],
         c["descriptor_differs_minor"],
         _fmt(stats["recall"], 4),
         _fmt(stats["precision"], 4),
@@ -860,10 +863,10 @@ def write_report(
             "difference in the descriptor extraction",
             "orientation_differs_minor": "those of orientation_differs "
             "where another pair at the same position (keypoint of run_a) "
-	    "has the same orientation: a minor problem",
+            "has the same orientation: a minor problem",
             "descriptor_differs_minor": "those of descriptor_differs where "
             "another pair at the same position has a similar descriptor: "
-	    "a minor problem",
+            "a minor problem",
             "recall": "co-located / keypoints of run_b",
             "precision": "co-located / keypoints of run_a",
             "ori_agreement": "same orientation / co-located",
@@ -940,25 +943,26 @@ def _agreement_table(stats: dict[str, Any]) -> list[str]:
             f"same orientation | descriptor extraction |"
         ),
         (
-	    f"| orientation differs, no agreement at this position | "
+            f"| orientation differs, no agreement at this position | "
             f"{c['orientation_differs'] - c['orientation_differs_minor']} | | "
             f"orientation computation differs; descriptor extraction cannot be "
-            f"judged |",
-	),
-	(
+            f"judged |"
+        ),
+        (
             f"| orientation differs, other orientations agree | "
             f"{c['orientation_differs_minor']} | | minor: an orientation of "
-            f"only one run |",
-	),
-	(
-            f"| same orientation, all descriptor at this position differ | "
+            f"only one run |"
+        ),
+        (
+            f"| same orientation, all descriptors at this position differ | "
             f"{c['descriptor_differs'] - c['descriptor_differs_minor']} | | "
-            f"suspect the descriptor extraction |",
-	),
-	(
-            f"| same orientation, this descriptor does not match, others match at this position "
-            f"agrees | {c['descriptor_differs_minor']} | | minor |",
-	),
+            f"suspect the descriptor extraction |"
+        ),
+        (
+            f"| same orientation, this descriptor does not match, others "
+            f"match at this position | {c['descriptor_differs_minor']} | | "
+            f"minor |"
+        ),
     ]
 
 
@@ -1063,14 +1067,15 @@ def _markdown(
         "desc. differs (minor) | median pixel dist. (px) | "
         "median \\|rot\\| (deg) | mean rot (deg) | "
         "median desc. dist. (L2), same ori. | "
-        "nearest-desc. agreement a | nearest-desc. agreement b |")
+        "nearest-desc. agreement a | nearest-desc. agreement b |"
+    )
     out.append("| --- " + "| ---: " * 17 + "|")
     for im in images:
         s = im["stats"]
         c = s["counts"]
         m = s["metrics"]
         out.append(
-	    f"| {im['name']} | {c['a']} | {c['b']} | "
+            f"| {im['name']} | {c['a']} | {c['b']} | "
             f"{c['colocated']} | "
             f"{_fmt(s['recall'])} | {_fmt(s['precision'])} | "
             f"{c['same_orientation']} | "
@@ -1086,6 +1091,7 @@ def _markdown(
             f"{_fmt(m['ori_diff_deg']['mean'], 2)} | "
             f"{_fmt(m['same_ori_desc_dist_l2']['median'], 2)} | "
             f"{_fmt(s['nn_agreement_a'])} | "
-            f"{_fmt(s['nn_agreement_b'])} |")
+            f"{_fmt(s['nn_agreement_b'])} |"
+        )
     out.append("")
     return "\n".join(out)

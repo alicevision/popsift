@@ -85,7 +85,7 @@ def pair_class(row: dict[str, str]) -> str:
         Equal or lower levels produce no suffix.
 
     Raises:
-        KeyError: ``agreement`` is missing.
+        KeyError: ``row`` lacks ``agreement``.
         ValueError: For a non-descriptor agreement, either the agreement or
             the supplied ``best_at_position`` is not a level in ``LEVELS``.
     """
@@ -442,27 +442,36 @@ def render_agreement(
 ) -> str:
     """Save a scatter plot of pair differences and stacked keypoint counts.
 
+    Pairs are split into the :data:`PAIR_CLASSES`. A pair is minor when
+    another keypoint at the same position agrees further (a minor problem);
+    minor pairs are drawn hollow in the scatter plot and hatched in the
+    stacked bars, in the colour of their level.
+
     Args:
         out_png: Destination image path.
         title: Figure title.
         rows: ``match_stats.read_rows``-shaped mapping. ``colocated`` rows
             require numeric ``ori_diff_deg`` and ``desc_dist`` and an
-            ``agreement`` string.
+            ``agreement`` string, and may have a ``best_at_position``
+            string (see :func:`pair_class`).
         counts: Integer counts with keys ``a``, ``b``, ``only_a``,
-            ``only_b``, ``orientation_differs``, ``descriptor_differs``
-            and ``similar_descriptor``.
+            ``only_b``, ``orientation_differs``,
+            ``orientation_differs_minor``, ``descriptor_differs``,
+            ``descriptor_differs_minor`` and ``similar_descriptor``.
         ori_tolerance: Orientation threshold in degrees, drawn vertically.
         desc_tolerance: Descriptor L2 threshold, drawn horizontally up to
             the orientation threshold.
 
     Returns:
-        ``out_png`` unchanged. The left panel groups pairs by ``LEVELS``,
-        plotting absolute rotation clipped to [0.01, 180] and descriptor
-        distance clipped to [0.1, 1.2 * max(10 * desc_tolerance, distances)].
-        Both axes are logarithmic. Unknown agreement strings are not plotted.
-        The right panel stacks unpaired and three agreement counts for each
-        run; segment numbers appear only when their width is at least 6% of
-        ``max(a, b, 1)``. Empty co-located rows are supported.
+        ``out_png`` unchanged. The left panel groups pairs by
+        ``PAIR_CLASSES``, plotting absolute rotation clipped to [0.01, 180]
+        and descriptor distance clipped to
+        [0.1, 1.2 * max(10 * desc_tolerance, distances)]. Both axes are
+        logarithmic. The right panel stacks unpaired and the five pair-class
+        counts for each run, the minor counts split off
+        ``orientation_differs`` and ``descriptor_differs``; segment numbers
+        appear only when their width is at least 6% of ``max(a, b, 1)``.
+        Empty co-located rows are supported.
 
     Raises:
         KeyError: A required mapping key or row column is missing.
