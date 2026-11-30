@@ -66,7 +66,7 @@ PAIR_CLASSES = (
 )
 
 
-def pair_class(row):
+def pair_class(row: dict[str, str]) -> str:
     """The PAIR_CLASSES name of a row of colocated.csv."""
     level = row["agreement"]
     if level == "descriptor":
