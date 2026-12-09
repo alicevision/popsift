@@ -50,6 +50,7 @@ find_package(Boost 1.71.0 REQUIRED COMPONENTS filesystem program_options system)
 if(WIN32)
   add_definitions("-DBOOST_ALL_NO_LIB")
 endif(WIN32)
+message(STATUS "Boost found, version: ${Boost_VERSION}")
 
 set(PD_INCLUDE_DIRS    ${Boost_INCLUDE_DIRS})
 set(PD_LINK_LIBS       ${Boost_LIBRARIES} ${CUDA_CUDADEVRT_LIBRARY})
