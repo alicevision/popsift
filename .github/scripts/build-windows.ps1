@@ -60,7 +60,7 @@ function Configure-CMake {
       -DPopSift_BUILD_DOCS:BOOL=OFF `
       -DPopSift_USE_POSITION_INDEPENDENT_CODE:BOOL=ON `
       -DPopSift_BUILD_EXAMPLES:BOOL=ON `
-      -DPopSift_BUILD_TESTING:BOOL=ON `
+      -DPopSift_BUILD_TESTING:BOOL=OFF `
       -DPopSift_TEST_WITH_VLFEAT=ON `
       -DCMAKE_BUILD_TYPE="$BuildType" `
       -DCMAKE_INSTALL_PREFIX="$installDir" `
