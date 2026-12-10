@@ -11,17 +11,20 @@
 
 #if ! POPSIFT_IS_DEFINED(POPSIFT_DISABLE_GRID_FILTER)
 
+#include "common/thrust_setup.h"
+
 #include <thrust/copy.h>
 #include <thrust/count.h>
 #include <thrust/device_vector.h>
-#include <thrust/execution_policy.h>
 #include <thrust/host_vector.h>
 #include <thrust/iterator/constant_iterator.h>
 #include <thrust/iterator/discard_iterator.h>
+#include <thrust/iterator/zip_iterator.h>
 #include <thrust/sequence.h>
 #include <thrust/sort.h>
 #include <thrust/transform.h>
 #include <thrust/transform_scan.h>
+#include <thrust/tuple.h>
 
 namespace popsift
 {
@@ -128,12 +131,12 @@ int Pyramid::extrema_filter_grid( const Config& conf, int ext_total )
             cudaStream_t oct_str = _octaves[o].getStream();
 
             // fill a continuous device array with octave of all initial extrema
-            thrust::fill(     thrust::cuda::par.on(oct_str),
+            thrust::fill(     POPSIFT_THRUST_PAR.on(oct_str),
                               octave_index.begin() + sum,
                               octave_index.begin() + sum + ocount,
                               o );
             // fill a continuous device array with index within octave of all initial extrema
-            thrust::sequence( thrust::cuda::par.on(oct_str),
+            thrust::sequence( POPSIFT_THRUST_PAR.on(oct_str),
                               iext_index.begin() + sum,
                               iext_index.begin() + sum + ocount );
             sum += ocount;
@@ -285,7 +288,13 @@ int Pyramid::extrema_filter_grid( const Config& conf, int ext_total )
 
         if( ocount > 0 ) {
             FunctionExtractIgnored fun_extract_ignore;
+// rocThrust reports CCCL-era version numbers (2.8.5 in ROCm 7.2) but has no
+// libcu++, so ::cuda::std::identity exists only on the NVIDIA side.
+#if THRUST_VERSION >= 200802 && !( defined(USE_HIP) || defined(__HIP_PLATFORM_AMD__) )
+            ::cuda::std::identity  fun_id;
+#else
             thrust::identity<int>  fun_id;
+#endif
 
             grid.resize( ocount );
 
@@ -329,4 +338,3 @@ int Pyramid::extrema_filter_grid( const Config& conf, int ext_total )
 }; // namespace popsift
 
 #endif // not defined(DISABLE_GRID_FILTER)
-

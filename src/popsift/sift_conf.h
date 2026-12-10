@@ -40,7 +40,6 @@ struct Config
         VLFeat_Compute,
         VLFeat_Relative,
         VLFeat_Relative_All,
-        OpenCV_Compute,
         Fixed9,
         Fixed15
     };
@@ -70,30 +69,24 @@ struct Config
     };
 
     /**
-     * @brief The scaling mode.
-     */
-    enum ScalingMode
-    {
-        ScaleDirect,
-        /// Indirect - only working method
-        ScaleDefault
-    };
-
-    /**
      * @brief Modes for descriptor extraction.
      */
     enum DescMode
     {
-        /// scan horizontal, extract valid points
+        /// scan horizontal, extract valid points - weight goes into 2 histogram bins
         Loop,
-        /// scan horizontal, extract valid points, interpolate with tex engine
+        /// loop-compatible; scan horizontal, extract valid points, interpolate with tex engine
         ILoop,
-        /// scan in rotated mode, round pixel address
+        /// loop-compatible; scan in rotated mode, round pixel address
         Grid,
-        /// scan in rotated mode, interpolate with tex engine
+        /// loop-compatible; scan in rotated mode, interpolate with tex engine
         IGrid,
-        /// variant of IGrid, no duplicate gradient fetching
-        NoTile
+        /// loop-compatible; variant of IGrid, no duplicate gradient fetching
+        NoTile,
+        /** extraction code according to VLFeat, similar to loop, weight goes into
+         *  up to 8 histogram bins
+         */
+        VLFeat_Desc
     };
 
     /**
@@ -160,7 +153,6 @@ struct Config
      * @see LogMode
      */
     void setLogMode( LogMode mode = All );
-    void setScalingMode( ScalingMode mode = ScaleDefault );
 
     /**
      * @brief Enable/desable verbose mode.
@@ -181,6 +173,11 @@ struct Config
     * @see DescMode
     */
     void setDescMode( DescMode mode = Loop );
+
+    /**
+     * @brief Helper functions for the main program's usage string.
+     */
+    static const char* getDescModeUsage( );
 
 //    void setGaussGroup( int groupsize );
 //    int  getGaussGroup( ) const;
@@ -320,13 +317,6 @@ struct Config
     GridFilterMode getFilterSorting() const { return _grid_filter_mode; }
 
     /**
-     * @brief Get the scaling mode.
-     * @return the descriptor extraction mode.
-     * @see ScalingMode
-     */
-    inline ScalingMode getScalingMode() const { return _scaling_mode; }
-
-    /**
      * @brief Get the descriptor extraction mode
      * @return the descriptor extraction mode
      * @see DescMode
@@ -352,9 +342,6 @@ private:
     /// default LogMode::None
     LogMode  _log_mode;
 
-    /// default: ScalingMode::DownscaledOctaves
-    ScalingMode _scaling_mode;
-
     /// default: DescMode::Loop
     DescMode    _desc_mode;
 
@@ -379,7 +366,7 @@ private:
     /// default: 1
     int  _filter_grid_size;
 
-    /// Modes are computation according to VLFeat or OpenCV,
+    /// Modes are computation according to VLFeat
     /// or fixed size. Default is VLFeat mode.
     GaussMode _gauss_mode;
 

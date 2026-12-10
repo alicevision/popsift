@@ -11,16 +11,12 @@
 #include "sift_conf.h"
 #include "sift_constants.h"
 #include "sift_extremum.h"
+#include "sift_textures.h"
 
 #include <iostream>
 #include <vector>
 
 namespace popsift {
-
-struct LinearTexture
-{
-    cudaSurfaceObject_t tex;
-};
 
 class Octave
 {
@@ -53,7 +49,6 @@ class Octave
     cudaExtent            _dog_3d_ext{};
     cudaSurfaceObject_t   _dog_3d_surf{};
     cudaTextureObject_t   _dog_3d_tex_point{};
-    LinearTexture         _dog_3d_tex_linear{};
 
     // one CUDA stream per level
     // consider whether some of them can be removed
@@ -102,18 +97,6 @@ public:
         return _desc_done;
     }
 
-    inline LinearTexture getIntermDataTexLinear( ) {
-        return _intm_tex_linear;
-    }
-    inline cudaTextureObject_t getIntermDataTexPoint( ) const {
-        return _intm_tex_point;
-    }
-    inline LinearTexture getDataTexLinear( ) {
-        return _data_tex_linear;
-    }
-    inline cudaTextureObject_t getDataTexPoint( ) const {
-        return _data_tex_point;
-    }
     inline cudaSurfaceObject_t getDataSurface( ) const {
         return _data_surf;
     }
@@ -124,11 +107,25 @@ public:
     inline cudaSurfaceObject_t& getDogSurface( ) {
         return _dog_3d_surf;
     }
-    inline cudaTextureObject_t& getDogTexturePoint( ) {
-        return _dog_3d_tex_point;
+
+    /* The read handles the kernels take. A read handle names the array to read
+     * and the filtering to read it with, and it carries whatever else the
+     * platform needs to address that array (see sift_textures.h).
+     */
+    inline LayeredReadTex getDataReadTexPoint( ) const {
+        return makeLayeredReadTex( _data_tex_point, _data_surf, _w, _h, _levels );
     }
-    inline LinearTexture& getDogTextureLinear( ) {
-        return _dog_3d_tex_linear;
+    inline LayeredReadTex getDataReadTexLinear( ) const {
+        return makeLayeredReadTex( _data_tex_linear.tex, _data_surf, _w, _h, _levels );
+    }
+    inline LayeredReadTex getIntermReadTexPoint( ) const {
+        return makeLayeredReadTex( _intm_tex_point, _intm_surf, _w, _h, _levels );
+    }
+    inline LayeredReadTex getIntermReadTexLinear( ) const {
+        return makeLayeredReadTex( _intm_tex_linear.tex, _intm_surf, _w, _h, _levels );
+    }
+    inline LayeredReadTex getDogReadTexPoint( ) const {
+        return makeLayeredReadTex( _dog_3d_tex_point, _dog_3d_surf, _w, _h, _levels - 1 );
     }
 
      /**

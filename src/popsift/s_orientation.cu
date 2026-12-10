@@ -68,7 +68,7 @@ inline static float smoothe( const float* const src, const int bin )
 __global__
 void ori_par( const int           octave,
               const int           ext_ct_prefix_sum,
-              cudaTextureObject_t layer,
+              LayeredReadTex      layer,
               const int           w,
               const int           h )
 {
@@ -98,7 +98,7 @@ void ori_par( const int           octave,
     const int32_t rad  = (int)roundf((3.0f * sigw));
 
     const float factor = __fdividef( -0.5f, (sigw * sigw) );
-    const int sq_thres  = rad * rad;
+    const float sq_thres  = float(rad * rad);
 
     // int xmin = max(1,     (int)floor(x - rad));
     // int xmax = min(w - 2, (int)floor(x + rad));
@@ -114,7 +114,11 @@ void ori_par( const int           octave,
     int loops = wx * hy;
 
     __syncthreads();
-    for( int i = threadIdx.x; popsift::any(i < loops); i += blockDim.x )
+    // ori_par runs as a 32-thread block (one logical warp); restrict the loop
+    // guard to this thread's own 32-lane group so a 64-lane wavefront does not
+    // poll a second, unrelated row. Group 0 == the only row here; on CUDA this
+    // is the plain whole-warp any().
+    for( int i = threadIdx.x; popsift::any_group(i < loops, 0); i += blockDim.x )
     {
         if( i < loops ) {
             int yy = i / wx + ymin;
@@ -129,27 +133,29 @@ void ori_par( const int           octave,
                           layer,
                           level );
 
-            float dx = xx - x;
-            float dy = yy - y;
+            const float dx = xx - x;
+            const float dy = yy - y;
 
-            int sq_dist  = dx * dx + dy * dy;
+            // The keypoint has a subpixel position, so the distance is
+            // fractional. It used to be truncated to int, which distorted
+            // the Gaussian weight.
+            const float sq_dist = dx * dx + dy * dy;
             if (sq_dist <= sq_thres)
             {
                 float weight = grad * expf(sq_dist * factor);
 
-                // int bidx = (int)rintf( __fdividef( ORI_NBINS * (theta + M_PI), M_PI2 ) );
-                int bidx = (int)roundf( __fdividef( float(ORI_NBINS) * (theta + M_PI), M_PI2 ) );
+                // Like VLFeat: bin b is centred on the angle
+                // 2*pi*(b+0.5)/ORI_NBINS - pi, and each gradient is split
+                // linearly between the two bins whose centres enclose it.
+                const float fbin = __fdividef( float(ORI_NBINS) * (theta + M_PI), M_PI2 ) - 0.5f;
+                // fbin is in [-0.5, 35.5]: round down, not towards zero
+                int   b0   = __float2int_rd( fbin );
+                const float frac = fbin - float(b0);
+                b0 = (b0 < 0) ? b0 + ORI_NBINS : ( (b0 >= ORI_NBINS) ? b0 - ORI_NBINS : b0 );
+                const int   b1   = (b0 == ORI_NBINS-1) ? 0 : b0 + 1;
 
-                if( bidx > ORI_NBINS ) {
-                    printf("Crashing: bin %d theta %f :-)\n", bidx, theta);
-                }
-                if( bidx < 0 ) {
-                    printf("Crashing: bin %d theta %f :-)\n", bidx, theta);
-                }
-
-                bidx = (bidx == ORI_NBINS) ? 0 : bidx;
-
-                atomicAdd( &hist[bidx], weight );
+                atomicAdd( &hist[b0], weight * (1.0f - frac) );
+                atomicAdd( &hist[b1], weight * frac );
             }
         }
     }
@@ -189,7 +195,7 @@ void ori_par( const int           octave,
     // sub-cell refinement of the histogram cell index, yielding the angle
     // not necessary to initialize, every cell is computed
 
-    for( int bin = threadIdx.x; popsift::any( bin < ORI_NBINS ); bin += blockDim.x ) {
+    for( int bin = threadIdx.x; popsift::any_group( bin < ORI_NBINS, 0 ); bin += blockDim.x ) {
         const int prev = bin == 0 ? ORI_NBINS-1 : bin-1;
         const int next = bin == ORI_NBINS-1 ? 0 : bin+1;
 
@@ -223,7 +229,7 @@ void ori_par( const int           octave,
     // All threads retrieve the yval of thread 0, the largest
     // of all yvals.
     const float best_val = yval[best_index.x];
-    const float yval_ref = 0.8f * popsift::shuffle( best_val, 0 );
+    const float yval_ref = 0.8f * popsift::shuffle( best_val, 0, 32 );
     const bool  valid    = ( best_val >= yval_ref );
     bool        written  = false;
 
@@ -231,7 +237,8 @@ void ori_par( const int           octave,
 
     if( threadIdx.x < ORIENTATION_MAX_COUNT ) {
         if( valid ) {
-            float chosen_bin = refined_angle[best_index.x];
+            // + 0.5 because bin b is centred on 2*pi*(b+0.5)/ORI_NBINS - pi
+            float chosen_bin = refined_angle[best_index.x] + 0.5f;
             if( chosen_bin >= ORI_NBINS ) chosen_bin -= ORI_NBINS;
             // float th = __fdividef(M_PI2 * chosen_bin , ORI_NBINS) - M_PI;
             float th = ::fmaf( M_PI2 * chosen_bin, 1.0f/ORI_NBINS, - M_PI );
@@ -240,7 +247,7 @@ void ori_par( const int           octave,
         }
     }
 
-    int angles = __popc( popsift::ballot( written ) );
+    int angles = __popc( popsift::ballot_group( written, 0 ) );
     if( threadIdx.x == 0 ) {
         ext->xpos    = iext->xpos;
         ext->ypos    = iext->ypos;
@@ -407,7 +414,7 @@ void Pyramid::orientation( const Config& conf )
                 <<<grid,block,4*64*sizeof(float),oct_str>>>
                 ( octave,
                   hct.ext_ps[octave],
-                  oct_obj.getDataTexPoint( ),
+                  oct_obj.getDataReadTexPoint( ),
                   oct_obj.getWidth( ),
                   oct_obj.getHeight( ) );
             POP_SYNC_CHK;
