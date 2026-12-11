@@ -35,6 +35,7 @@ import json
 import os
 import sys
 import zipfile
+from typing import Any
 
 import numpy as np
 
@@ -64,26 +65,60 @@ The report.md files in data/ can also be read without the explorer.
 """
 
 
-def find_reports(work_dir):
+def find_reports(work_dir: str) -> list[str]:
+    """Find the report folders below a work directory.
+
+    Args:
+        work_dir: Directory searched recursively for
+            ``report_*/summary.json``.
+
+    Returns:
+        The report folders, sorted. The list is empty when there are none.
+    """
     return sorted(os.path.dirname(p) for p in glob.glob(
         os.path.join(work_dir, "**", "report_*", "summary.json"),
         recursive=True))
 
 
-def build(work_dir, out_zip, top="popsift-explorer"):
+def build(work_dir: str, out_zip: str, top: str = "popsift-explorer") -> None:
+    """Write the explorer package of a work directory as a zip file.
+
+    The package holds the tools, a README, and below ``data/`` every
+    report with the images it covers (see the module docstring). Images
+    outside ``work_dir`` are copied next to their pair folders, and the
+    packed ``summary.json`` points to the copy. Each image's co-located
+    pairs are packed once as ``pairs.npz``.
+
+    Args:
+        work_dir: Absolute work directory of a comparison run.
+        out_zip: Zip file to write; an existing file is replaced.
+        top: Name of the package's top folder in the zip file.
+
+    Side Effects:
+        Writes ``out_zip`` and prints each report and the package size.
+
+    Raises:
+        SystemExit: No report is found, or a packed file is outside
+            ``work_dir`` although it is not an input image.
+        OSError: A tool, report, image or the zip file cannot be accessed.
+        json.JSONDecodeError: A summary is not valid JSON.
+        KeyError: A summary or ``colocated.csv`` lacks a required field.
+    """
     reports = find_reports(work_dir)
     if not reports:
         raise SystemExit(f"no report_*/summary.json below {work_dir}")
     written = set()
     images = 0
     with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
-        def arc_of(path):
+        def arc_of(path: str) -> str:
+            """Return the archive name of a path below the work directory."""
             rel = os.path.relpath(os.path.normpath(path), work_dir)
             if rel.startswith(".."):
                 raise SystemExit(f"{path} is outside {work_dir}")
             return f"{top}/data/{rel}".replace(os.sep, "/")
 
-        def add(path, arc=None):
+        def add(path: str, arc: str | None = None) -> None:
+            """Pack a file once, under arc or its own archive name."""
             arc = arc or arc_of(path)
             if arc not in written and os.path.exists(path):
                 z.write(path, arc)
@@ -119,8 +154,9 @@ def build(work_dir, out_zip, top="popsift-explorer"):
                     work_dir).replace(os.sep, "/")
                 if arc not in written:
                     buf = io.BytesIO()
-                    np.savez_compressed(buf, **sp.pairs_from_csv(
-                        os.path.join(pair_dir, "colocated.csv")))
+                    arrays: dict[str, Any] = sp.pairs_from_csv(
+                        os.path.join(pair_dir, "colocated.csv"))
+                    np.savez_compressed(buf, **arrays)
                     z.writestr(arc, buf.getvalue())
                     written.add(arc)
                     images += 1
@@ -133,7 +169,26 @@ def build(work_dir, out_zip, top="popsift-explorer"):
           f"comparison(s), {size / 1e6:.1f} MB")
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
+    """Parse the command line and write the explorer package.
+
+    Args:
+        argv: Optional arguments excluding the executable name. ``None``
+            reads from the process command line.
+
+    CLI options:
+        ``work_dir`` is the work directory of a comparison run.
+        ``-o``/``--output`` names the zip file and defaults to
+        ``popsift-explorer.zip``.
+
+    Returns:
+        0 after the package was written.
+
+    Raises:
+        SystemExit: ``argparse`` exits for invalid arguments or ``--help``,
+            or :func:`build` finds nothing to pack.
+        OSError: A file cannot be accessed.
+    """
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,
