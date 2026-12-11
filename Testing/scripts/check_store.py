@@ -24,15 +24,24 @@ import argparse
 import math
 import os
 import sys
+from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import result_store as rs
 
 
-def feature_files(store):
-    """The .sift files of a store by (set folder, image stem), skipping the
-    hidden folders that collect_run.py works in."""
+def feature_files(store: rs.Store) -> list[str]:
+    """Return the feature files of a store.
+
+    Hidden folders, in which collect_run.py runs the tools, are skipped.
+
+    Args:
+        store: Store to search.
+
+    Returns:
+        Paths of the ``.sift`` files, sorted by folder and name.
+    """
     found = []
     for root, dirs, files in os.walk(store.path):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
@@ -42,9 +51,22 @@ def feature_files(store):
     return found
 
 
-def check_file(path):
-    """Returns (number of keypoints, warnings). Raises TestingError when the
-    file cannot be compared."""
+def check_file(path: str) -> tuple[int, list[str]]:
+    """Check one feature file for problems that the comparison cannot see.
+
+    Args:
+        path: Feature file.
+
+    Returns:
+        ``(keypoints, warnings)``: the number of keypoints and the
+        warnings about orientations that look like degrees, sigmas of 0 or
+        less, and descriptor values outside bytes or within 0-1.
+
+    Raises:
+        rs.TestingError: The file cannot be compared; see
+            :func:`result_store.read_features`.
+        OSError: The file cannot be read.
+    """
     lines = rs.read_features(path)
     warnings = []
     if not lines:
@@ -70,9 +92,25 @@ def check_file(path):
     return len(lines), warnings
 
 
-def missing_images(store, tools):
-    """The images of the store's image sets without a feature file, as
-    (set, relative path); and the sets that are unknown to tools."""
+def missing_images(
+    store: rs.Store, tools: dict[str, Any]
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Find the images of the store's image sets without a feature file.
+
+    An image with a skip marker is not missing.
+
+    Args:
+        store: Store to check.
+        tools: Decoded CMake tools configuration with ``image_sets``.
+
+    Returns:
+        ``(missing, unknown)``: the missing images as ``(set, relative
+        path)``, and the store's image sets that ``tools`` does not know or
+        that have no images.
+
+    Raises:
+        OSError: An image folder or skip marker cannot be read.
+    """
     missing, unknown = [], []
     for set_name in store.manifest.get("image_sets", []):
         try:
@@ -91,8 +129,20 @@ def missing_images(store, tools):
     return missing, unknown
 
 
-def check(path, tools=None):
-    """Prints the findings. Returns the exit code."""
+def check(path: str, tools: dict[str, Any] | None = None) -> int:
+    """Check a store and print the findings.
+
+    Args:
+        path: Path of the store.
+        tools: Optional tools configuration, to report missing images.
+
+    Returns:
+        1 if the manifest or a feature file is unusable, 0 otherwise.
+        Warnings and missing images do not fail.
+
+    Raises:
+        OSError: A file of the store cannot be read.
+    """
     try:
         store = rs.Store.open(path)
     except rs.TestingError as e:
@@ -127,7 +177,26 @@ def check(path, tools=None):
     return 1 if errors else 0
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
+    """Parse the command line and check one store.
+
+    Args:
+        argv: Optional arguments excluding the executable name. ``None``
+            reads from the process command line.
+
+    CLI options:
+        ``store`` is the folder of the store, or with ``--tools`` also its
+        name in the build's stores directory. ``--tools`` names the
+        build's ``popsift-testing-config.json`` and enables the check for
+        missing images.
+
+    Returns:
+        The exit status of :func:`check`, or 1 if ``--tools`` cannot be
+        read.
+
+    Raises:
+        SystemExit: ``argparse`` exits for invalid arguments or ``--help``.
+    """
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,

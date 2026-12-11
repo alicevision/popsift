@@ -196,9 +196,23 @@ def resolve_paramset(paramsets: dict[str, dict[str, Any]], spec: str) -> list[st
     return list(options.values())
 
 
-def is_configuration(tools, spec):
-    """Whether spec is 'vlfeat' or a parameter set, possibly with
-    overrides."""
+def is_configuration(tools: dict[str, Any], spec: str) -> bool:
+    """Tell whether a run spec is a configuration this script can collect.
+
+    Args:
+        tools: Decoded CMake tools configuration with ``paramsets``.
+        spec: Run spec from the command line.
+
+    Returns:
+        ``True`` for ``"vlfeat"`` and for a concrete parameter set, possibly
+        with overrides. ``False`` for anything containing
+        :data:`result_store.PREFIX_SEPARATOR` or a path separator, and for
+        names that do not resolve to a parameter set.
+
+    Raises:
+        OSError: The parameter-set file cannot be read.
+        json.JSONDecodeError: The parameter-set file is not valid JSON.
+    """
     if spec == "vlfeat":
         return True
     if rs.PREFIX_SEPARATOR in spec or os.sep in spec:
@@ -442,8 +456,17 @@ HINTS = {
 }
 
 
-def check_binaries(tools, keys):
-    """Fails early if a binary is missing, before any image is processed."""
+def check_binaries(tools: dict[str, Any], keys: list[str]) -> None:
+    """Fail early if a binary is missing, before any image is processed.
+
+    Args:
+        tools: Decoded CMake tools configuration.
+        keys: Keys of the binaries in ``tools``, each one of :data:`HINTS`.
+
+    Raises:
+        TestingError: A binary is not configured or not a file; the message
+            says how to build it.
+    """
     for key in sorted(keys):
         path = tools.get(key, "")
         if not os.path.isfile(path):
@@ -453,11 +476,57 @@ def check_binaries(tools, keys):
 
 
 class Collector:
-    """Runs one configuration on images and writes the results to a store."""
+    """Run one configuration on images and write the results to a store.
+
+    Args:
+        tools: Decoded CMake tools configuration.
+        configuration: ``"vlfeat"`` or a parameter set, optionally with
+            overrides.
+        prefix: Optional run-name prefix; see
+            :func:`result_store.run_name`.
+        label: Optional label of the run in reports and the explorer.
+        stores: Optional stores directory overriding ``stores_dir`` of the
+            configuration.
+        replace: Whether a store of the same name that holds another run is
+            emptied instead of refused.
+
+    Attributes:
+        tools: Decoded CMake tools configuration.
+        configuration: The configuration that is run.
+        name: Run name, also the name of the store.
+        label: Run label, or ``None`` for the name.
+        replace: Whether another run's store is replaced.
+        stores: Resolved stores directory.
+        path: Path of the store.
+        args: popsift-demo arguments of the parameter set; empty for VLFeat.
+    """
 
     def __init__(
-        self, tools, configuration, prefix=None, label=None, stores=None, replace=False
-    ):
+        self,
+        tools: dict[str, Any],
+        configuration: str,
+        prefix: str | None = None,
+        label: str | None = None,
+        stores: str | None = None,
+        replace: bool = False,
+    ) -> None:
+        """Resolve the configuration and check that its binaries exist.
+
+        Args:
+            tools: Decoded CMake tools configuration.
+            configuration: ``"vlfeat"`` or a parameter set, optionally with
+                overrides.
+            prefix: Optional run-name prefix.
+            label: Optional label of the run.
+            stores: Optional stores directory override.
+            replace: Whether another run's store is replaced.
+
+        Raises:
+            TestingError: The prefix or configuration is invalid, or a
+                required binary is missing.
+            OSError: The parameter-set file cannot be read.
+            json.JSONDecodeError: The parameter-set file is not valid JSON.
+        """
         self.tools = tools
         self.configuration = configuration
         self.name = rs.run_name(configuration, prefix)
@@ -475,8 +544,17 @@ class Collector:
             check_binaries(tools, ["popsift_demo", "gpu_probe"])
         self._gpu = None
 
-    def gpu_available(self):
-        """Runs popsift-gpu-probe once. Returns (usable, its message)."""
+    def gpu_available(self) -> tuple[bool, str]:
+        """Run popsift-gpu-probe once and remember its answer.
+
+        Returns:
+            ``(usable, message)``: whether the probe exited with 0, and its
+            output.
+
+        Raises:
+            TestingError: The probe cannot be started, or exits with a code
+                other than 0 or :data:`SKIP`.
+        """
         if self._gpu is None:
             try:
                 proc = subprocess.run(
@@ -498,15 +576,39 @@ class Collector:
             self._gpu = (proc.returncode == 0, message)
         return self._gpu
 
-    def command(self, pgm, output):
-        """The command that writes the features of pgm to output, which is
-        in the command's working directory."""
+    def command(self, pgm: str, output: str) -> list[str]:
+        """Return the command that writes the features of an image.
+
+        Args:
+            pgm: Input image, an 8-bit binary PGM.
+            output: Feature file in the command's working directory. Only
+                VLFeat is told about it; popsift-demo always writes
+                ``output-features.txt``.
+
+        Returns:
+            The executable followed by its arguments.
+        """
         if self.configuration == "vlfeat":
             return [self.tools["vlfeat_sift"], "--verbose", f"--output={output}", pgm]
         return [self.tools["popsift_demo"]] + self.args + ["-i", pgm]
 
-    def manifest(self, image_set):
-        # VLFeat does not depend on PopSift's build options.
+    def manifest(self, image_set: str) -> dict[str, Any]:
+        """Return the ``run.json`` manifest of the store for this run.
+
+        The manifest records the format, name, configuration, tool, command
+        template, PopSift version and build options (none for VLFeat), host,
+        creation time and image set, plus the label if given and the GPU of
+        a PopSift run.
+
+        Args:
+            image_set: Label of the image set that is collected.
+
+        Returns:
+            The manifest.
+
+        Raises:
+            TestingError: The GPU probe of a PopSift run fails.
+        """
         build = (
             {} if self.configuration == "vlfeat" else dict(self.tools.get("build", {}))
         )
@@ -530,9 +632,27 @@ class Collector:
             manifest["device"] = self.gpu_available()[1]
         return manifest
 
-    def image(self, store, imgset, src):
-        """Runs on one image. Returns the number of features, None if the
-        run failed, or SKIP."""
+    def image(self, store: rs.Store, imgset: rs.ImageSet, src: str) -> int | None:
+        """Run on one image and write its features and log into the store.
+
+        Earlier results of the image are removed first. Without a usable GPU,
+        a PopSift run writes a skip marker instead. The tool runs in a
+        temporary folder of the store, which is removed afterwards.
+
+        Args:
+            store: Store of this run.
+            imgset: Image set of the image.
+            src: Source image path.
+
+        Returns:
+            The number of features, ``None`` if the run failed or wrote an
+            invalid feature file, or :data:`SKIP`.
+
+        Raises:
+            TestingError: The image cannot be converted, or the tool or GPU
+                probe cannot be started.
+            OSError: Store files cannot be written.
+        """
         rel = imgset.rel(src)
         features = store.file(imgset.name, rel)
         log = store.file(imgset.name, rel, rs.LOG)
@@ -587,9 +707,23 @@ class Collector:
         print(f"   {count} features in {seconds:.2f}s", flush=True)
         return count
 
-    def collect(self, images, only=None):
-        """Runs on every image of the image set images, or only on the image
-        named only. Returns {relative path: count, None or SKIP}."""
+    def collect(self, images: str, only: str | None = None) -> dict[str, int | None]:
+        """Run on every image of an image set, or on one of them.
+
+        Args:
+            images: Configured image-set label or folder.
+            only: Optional image key accepted by
+                :meth:`result_store.ImageSet.find`.
+
+        Returns:
+            For each image path relative to the set, the result of
+            :meth:`image`: a feature count, ``None``, or :data:`SKIP`.
+
+        Raises:
+            TestingError: The image set or image cannot be found, or the
+                store holds another run and ``replace`` is not set.
+            OSError: Images or store files cannot be accessed.
+        """
         imgset = rs.ImageSet(self.tools, images)
         files = [imgset.find(only)] if only else imgset.files()
         store = rs.Store.create(
@@ -603,8 +737,16 @@ class Collector:
         return {imgset.rel(src): self.image(store, imgset, src) for src in files}
 
 
-def summarize(results):
-    """Prints how the images went. Returns the exit code."""
+def summarize(results: dict[str, int | None]) -> int:
+    """Print how the images went and return the exit status.
+
+    Args:
+        results: Results of :meth:`Collector.collect`, keyed by image.
+
+    Returns:
+        1 if an image failed, :data:`SKIP` if all images were skipped for
+        lack of a GPU, or 0 otherwise.
+    """
     values = list(results.values())
     failed = [rel for rel, r in results.items() if r is None]
     skipped = sum(1 for r in values if r is SKIP)
@@ -623,7 +765,32 @@ def summarize(results):
     return SKIP if skipped and not done else 0
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
+    """Parse the command line and collect one configuration into its store.
+
+    Args:
+        argv: Optional arguments excluding the executable name. ``None``
+            reads from the process command line.
+
+    CLI options:
+        ``--tools`` is required. ``--list`` prints the parameter sets and
+        image sets and exits. Otherwise the configuration and at least one
+        ``--images`` are required; ``--images`` may be repeated and may
+        name several sets by a label prefix. ``--image`` limits a single
+        set to one image. ``--prefix`` and ``--label`` name the run,
+        ``--stores`` overrides the stores directory, and ``--replace``
+        replaces a store that holds another run.
+
+    Returns:
+        The exit status of :func:`summarize`, 0 after ``--list``, or 1 for
+        a handled configuration error.
+
+    Raises:
+        SystemExit: ``argparse`` exits for invalid arguments or ``--help``.
+
+    Side Effects:
+        Runs the SIFT tool, writes the store and prints progress.
+    """
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,

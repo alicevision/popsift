@@ -1,5 +1,6 @@
-"""Result stores: the SIFT results of one run, as files that any tool can
-write and the comparison scripts read.
+"""Result stores: the SIFT results of one run, kept as files.
+
+Any tool can write a store, and the comparison scripts read it.
 
 A store holds the results of one run, that is one SIFT tool with one
 configuration, on one or more image sets:
@@ -30,6 +31,7 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Generator
 from typing import Any
 
 # Written by CMake into the build directory (Testing/CMakeLists.txt).
@@ -123,9 +125,18 @@ def find_tools_file(build_dir: str | os.PathLike[str]) -> str:
     return path
 
 
-def stores_dir(tools, override=None):
-    """Where the stores are: override, else stores_dir from the config,
-    else stores/ next to the work dir."""
+def stores_dir(tools: dict[str, Any], override: str | None = None) -> str:
+    """Return the directory that holds the result stores.
+
+    Args:
+        tools: Decoded CMake tools configuration.
+        override: Optional directory, e.g. from ``--stores``.
+
+    Returns:
+        The absolute ``override`` if given; else ``stores_dir`` of the
+        configuration if set; else ``stores/`` next to the configuration's
+        ``work_dir``, or next to the current directory without one.
+    """
     if override:
         return os.path.abspath(override)
     if tools.get("stores_dir"):
@@ -152,8 +163,17 @@ def safe_name(text: str) -> str:
 # --- image sets --------------------------------------------------------------
 
 
-def _configured_folder(tools, folder):
-    """The label of the configured image set in folder, or None."""
+def _configured_folder(tools: dict[str, Any], folder: str) -> str | None:
+    """Return the label of the configured image set in a folder.
+
+    Args:
+        tools: Tools configuration containing ``image_sets``.
+        folder: Directory path; symbolic links are resolved.
+
+    Returns:
+        The label of the first configured set whose folder is ``folder``,
+        or ``None``.
+    """
     real = os.path.realpath(folder)
     for label, path in tools["image_sets"].items():
         if os.path.realpath(path) == real:
@@ -198,12 +218,30 @@ def resolve_images(tools: dict[str, Any], name_or_dir: str) -> tuple[str, str]:
     )
 
 
-def expand_images(tools, name_or_dir):
-    """The image sets that an --images argument names, as labels or
-    folders: a configured label; a label prefix such as oxford for every
-    configured set below it (oxford/bark, oxford/bikes, ...); a folder,
-    which is given the label of the configured set there, or the labels of
-    the configured sets below it; or another folder, labelled by its name.
+def expand_images(tools: dict[str, Any], name_or_dir: str) -> list[str]:
+    """Return the image sets that an ``--images`` argument names.
+
+    The argument may be a configured label; a label prefix such as
+    ``oxford``, which names every configured set below it (``oxford/bark``,
+    ``oxford/bikes``, ...); a folder, which is given the label of the
+    configured set there, or the labels of the configured sets below it;
+    or another folder, labelled by its name.
+
+    Args:
+        tools: Tools configuration containing ``image_sets``.
+        name_or_dir: Label, label prefix, or folder.
+
+    Returns:
+        Sorted configured labels, or ``[name_or_dir]`` for a folder that
+        holds no configured set.
+
+    Side Effects:
+        Prints which sets a folder argument stands for, or a note that it
+        is not configured.
+
+    Raises:
+        TestingError: The argument names neither configured sets nor a
+            folder.
     """
     sets = tools["image_sets"]
     prefix = name_or_dir.rstrip("/")
@@ -399,8 +437,16 @@ class ImageSet:
 # --- run names ---------------------------------------------------------------
 
 
-def check_prefix(prefix):
-    """Fails unless prefix can start a run name."""
+def check_prefix(prefix: str) -> None:
+    """Fail unless a prefix can start a run name.
+
+    Args:
+        prefix: Run-name prefix.
+
+    Raises:
+        TestingError: The prefix is empty, starts with ``.``, or contains
+            characters other than letters, digits and ``._=-``.
+    """
     if (
         not prefix
         or safe_name(prefix) != prefix
@@ -413,9 +459,20 @@ def check_prefix(prefix):
         )
 
 
-def run_name(configuration, prefix=None):
-    """The name of a run: <prefix>+<configuration>, or the configuration
-    alone, made safe for a folder name."""
+def run_name(configuration: str, prefix: str | None = None) -> str:
+    """Return the name of a run, which is also the name of its store.
+
+    Args:
+        configuration: ``"vlfeat"`` or a parameter set with overrides.
+        prefix: Optional prefix, checked by :func:`check_prefix`.
+
+    Returns:
+        ``<prefix>+<configuration>``, or the configuration alone, with
+        :func:`safe_name` applied to the configuration.
+
+    Raises:
+        TestingError: The prefix is invalid.
+    """
     name = safe_name(configuration)
     if prefix:
         check_prefix(prefix)
@@ -426,11 +483,20 @@ def run_name(configuration, prefix=None):
 # --- feature files -----------------------------------------------------------
 
 
-def read_features(path):
-    """The keypoint lines of a feature file, without empty lines.
+def read_features(path: str | os.PathLike[str]) -> list[str]:
+    """Read the keypoint lines of a feature file, without empty lines.
 
-    Fails on a line that is not 132 numbers, and names the Oxford affine
-    format (133 numbers per line), which the comparison does not support.
+    Args:
+        path: Feature file in VLFeat's format.
+
+    Returns:
+        The lines in file order, each ending with a newline.
+
+    Raises:
+        TestingError: A line is not :data:`VALUES_PER_LINE` numbers. The
+            Oxford affine format, with :data:`OXFORD_VALUES_PER_LINE`
+            numbers per line, is named as unsupported.
+        OSError: The file cannot be read.
     """
     lines = []
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -458,9 +524,22 @@ def read_features(path):
     return lines
 
 
-def write_sorted(lines, dest):
-    """Writes feature lines sorted like 'sort -n': by x, then by the whole
-    line. Returns the number of keypoints."""
+def write_sorted(lines: list[str], dest: str | os.PathLike[str]) -> int:
+    """Write feature lines sorted like ``sort -n``: by x, then by the line.
+
+    The file is written to a temporary name first and then replaces
+    ``dest``.
+
+    Args:
+        lines: Keypoint lines, as returned by :func:`read_features`.
+        dest: Destination file.
+
+    Returns:
+        The number of keypoints.
+
+    Raises:
+        OSError: The file cannot be written.
+    """
     lines = sorted(lines, key=lambda line: (float(line.split()[0]), line))
     tmp = f"{dest}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -472,7 +551,17 @@ def write_sorted(lines, dest):
 # --- stores ------------------------------------------------------------------
 
 
-def write_json(path, data):
+def write_json(path: str, data: dict[str, Any]) -> None:
+    """Write JSON atomically, through a temporary file that replaces path.
+
+    Args:
+        path: Destination file.
+        data: JSON-serializable mapping, written with an indent of 1.
+
+    Raises:
+        OSError: The file cannot be written.
+        TypeError: ``data`` is not JSON-serializable.
+    """
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
@@ -481,9 +570,23 @@ def write_json(path, data):
 
 
 @contextlib.contextmanager
-def locked(path, timeout=120.0):
-    """Holds path + '.lock' while the block runs. CTest runs the images of
-    a store in parallel, and each adds its set to the same run.json."""
+def locked(path: str, timeout: float = 120.0) -> Generator[None]:
+    """Hold ``path + ".lock"`` while the block runs.
+
+    CTest runs the images of a store in parallel, and each adds its set to
+    the same ``run.json``.
+
+    Args:
+        path: File to lock.
+        timeout: Seconds to wait for a lock that another process holds.
+
+    Yields:
+        Nothing; the lock file exists until the block ends.
+
+    Raises:
+        TestingError: The lock is held longer than ``timeout``.
+        OSError: The lock file cannot be created or removed.
+    """
     lock = path + ".lock"
     start = time.monotonic()
     while True:
@@ -505,22 +608,52 @@ def locked(path, timeout=120.0):
 
 
 class Store:
-    """The result store of one run."""
+    """The result store of one run.
 
-    def __init__(self, path, manifest):
+    Args:
+        path: Absolute path of the store.
+        manifest: Decoded ``run.json``.
+
+    Attributes:
+        path: Absolute path of the store.
+        manifest: Decoded ``run.json``.
+    """
+
+    def __init__(self, path: str, manifest: dict[str, Any]) -> None:
+        """Wrap a store; use :meth:`open` or :meth:`create` to get one.
+
+        Args:
+            path: Absolute path of the store.
+            manifest: Decoded ``run.json``.
+        """
         self.path = path
         self.manifest = manifest
 
     @property
-    def name(self):
+    def name(self) -> str:
+        """The run name from the manifest."""
         return self.manifest["name"]
 
     @property
-    def label(self):
+    def label(self) -> str:
+        """The run label from the manifest, or the name without one."""
         return self.manifest.get("label") or self.name
 
     @classmethod
-    def open(cls, path):
+    def open(cls, path: str) -> Store:
+        """Open an existing store and check its manifest.
+
+        Args:
+            path: Path of the store.
+
+        Returns:
+            The store, with an absolute path.
+
+        Raises:
+            TestingError: ``run.json`` cannot be read or parsed, its
+                ``format`` is not :data:`FORMAT`, or its ``name`` is not a
+                safe name.
+        """
         manifest_path = os.path.join(path, MANIFEST)
         try:
             with open(manifest_path, encoding="utf-8") as f:
@@ -539,11 +672,34 @@ class Store:
         return cls(os.path.abspath(path), manifest)
 
     @classmethod
-    def create(cls, path, manifest, image_set, replace=False):
-        """Creates the store at path, or adds image_set to the one there.
+    def create(
+        cls,
+        path: str,
+        manifest: dict[str, Any],
+        image_set: str,
+        replace: bool = False,
+    ) -> Store:
+        """Create the store at path, or add an image set to the one there.
 
-        A store of another run, whose manifest differs in one of the fields
-        named in SAME_RUN, is refused, or emptied first with replace.
+        A store of the same run gets the new manifest fields and the image
+        set added to its ``image_sets``. A store of another run, whose
+        manifest differs in one of the fields in :data:`SAME_RUN`, is
+        refused, or emptied first with ``replace``. The manifest is updated
+        under :func:`locked`.
+
+        Args:
+            path: Path of the store.
+            manifest: Manifest of this run.
+            image_set: Label of the image set that is added.
+            replace: Whether to empty a store of another run.
+
+        Returns:
+            The store with its merged manifest.
+
+        Raises:
+            TestingError: The store holds another run and ``replace`` is
+                not set, or its manifest is invalid.
+            OSError: The store cannot be created, emptied or written.
         """
         os.makedirs(path, exist_ok=True)
         manifest_path = os.path.join(path, MANIFEST)
@@ -580,16 +736,46 @@ class Store:
             write_json(manifest_path, merged)
         return cls(os.path.abspath(path), merged)
 
-    def has_set(self, set_name):
+    def has_set(self, set_name: str) -> bool:
+        """Tell whether the store has a folder for an image set.
+
+        Args:
+            set_name: Image-set label.
+
+        Returns:
+            Whether ``<store>/<set>`` is a directory.
+        """
         return os.path.isdir(os.path.join(self.path, *set_name.split("/")))
 
-    def file(self, set_name, rel, ext=FEATURES):
-        """The file of an image: rel is its path in the set."""
+    def file(self, set_name: str, rel: str, ext: str = FEATURES) -> str:
+        """Return the path of a file of one image in the store.
+
+        Args:
+            set_name: Image-set label; each ``/`` is a folder level.
+            rel: Image path relative to its set.
+            ext: File extension: :data:`FEATURES`, :data:`LOG` or
+                :data:`SKIPPED`.
+
+        Returns:
+            ``<store>/<set>/<image stem><ext>``.
+        """
         stem = os.path.splitext(os.path.normpath(rel))[0]
         return os.path.join(self.path, *set_name.split("/"), stem + ext)
 
-    def skipped(self, set_name, rel):
-        """The reason the image was skipped, or None."""
+    def skipped(self, set_name: str, rel: str) -> str | None:
+        """Return why the run skipped an image, if it did.
+
+        Args:
+            set_name: Image-set label.
+            rel: Image path relative to its set.
+
+        Returns:
+            The text of the skip marker, ``"skipped"`` if it is empty, or
+            ``None`` without a marker.
+
+        Raises:
+            OSError: The marker exists but cannot be read.
+        """
         path = self.file(set_name, rel, SKIPPED)
         if not os.path.exists(path):
             return None
@@ -601,7 +787,16 @@ class Store:
 SAME_RUN = ("name", "configuration", "command", "build")
 
 
-def _empty(path, keep):
+def _empty(path: str, keep: str) -> None:
+    """Remove everything in a directory but one entry.
+
+    Args:
+        path: Directory to empty.
+        keep: Name of the entry to keep, such as the lock file.
+
+    Raises:
+        OSError: An entry cannot be removed.
+    """
     for entry in os.listdir(path):
         full = os.path.join(path, entry)
         if entry == keep:
@@ -612,8 +807,19 @@ def _empty(path, keep):
             os.remove(full)
 
 
-def find_store(name_or_path, stores):
-    """The store at a path, or named so in the stores dir, or None."""
+def find_store(name_or_path: str, stores: str) -> Store | None:
+    """Find the store at a path, or the store of that name.
+
+    Args:
+        name_or_path: Path of a store, or a name in ``stores``.
+        stores: Directory holding the named stores.
+
+    Returns:
+        The opened store, or ``None`` if neither location has ``run.json``.
+
+    Raises:
+        TestingError: The manifest found is invalid.
+    """
     for path in (name_or_path, os.path.join(stores, name_or_path)):
         if os.path.isfile(os.path.join(path, MANIFEST)):
             return Store.open(path)

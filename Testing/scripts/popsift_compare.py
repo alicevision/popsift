@@ -1104,7 +1104,8 @@ def step_report(
     if not reported:
         print("SKIPPED: no image of the set was compared")
         return SKIP
-    runs = manifests(*found) if all(found) else None
+    store_a, store_b = found
+    runs = manifests(store_a, store_b) if store_a and store_b else None
     write_set_report(imgset, *names, reported, plotting_or_note(plots), runs)
     return 0
 

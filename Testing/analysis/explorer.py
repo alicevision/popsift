@@ -152,6 +152,9 @@ class Report:
         set: Label of the image set.
         run_a: Name of the run under test.
         run_b: Name of the reference run.
+        label_a: Label of run a for readers: ``label`` of its manifest in
+            the summary's ``runs``, else ``run_a``.
+        label_b: Label of run b, likewise.
         ori_tolerance: Orientation tolerance in degrees from the summary,
             2.0 when the summary has none.
         desc_tolerance: Descriptor L2 tolerance from the summary, 12.0 when
@@ -196,7 +199,12 @@ class Report:
         """
         return os.path.normpath(os.path.join(self.dir, rel))
 
-    def runs(self):
+    def runs(self) -> str:
+        """Return the runs of the report for the list of image sets.
+
+        Returns:
+            ``"<label a> vs <label b>"``.
+        """
         return f"{self.label_a} vs {self.label_b}"
 
 
@@ -250,7 +258,7 @@ class Explorer:
     Attributes:
         reports: Reports found below ``data_dir``.
         several_pairs: Whether the reports compare more than one run pair,
-            so that the set list names the runs.
+            so that the set list notes the runs under each set.
         r: Index of the selected report.
         i: Index of the selected image of that report.
         tab: Name of the shown tab, one of :data:`TABS`.
@@ -432,8 +440,26 @@ class Explorer:
         """
         return min(0.08, 0.85 / max(count, 1))
 
-    def draw_list(self, ax, title, columns, rows, selected, notes=None):
-        """A list of rows, each with an optional note in a second line."""
+    def draw_list(
+        self,
+        ax: Axes,
+        title: str,
+        columns: str,
+        rows: list[str],
+        selected: int,
+        notes: list[str] | None = None,
+    ) -> None:
+        """Draw a list with a title, a column header and a selected row.
+
+        Args:
+            ax: Axes of the list, cleared first.
+            title: List title.
+            columns: Column header in monospace, aligned with the rows.
+            rows: Preformatted monospace rows.
+            selected: Index of the highlighted row.
+            notes: Optional note per row, drawn muted in a second line and
+                cut to 56 characters; ``None`` draws no notes.
+        """
         ax.clear()
         self.panel_style(ax)
         h = self.row_height(len(rows))
