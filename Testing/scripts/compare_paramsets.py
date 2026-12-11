@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Compare several PopSift parameter sets with each other, by hand.
 
-This runs every parameter set once per image, then compares every pair of
-sets (loop vs grid, loop vs igrid, ...), or every set against one --baseline,
-and prints a table of the three agreement levels of the co-located
+This collects every parameter set with collect_run.py into a result store
+(see Testing/scripts/README.md), then compares every pair of sets (loop vs
+grid, loop vs igrid, ...), or every set against one --baseline, and prints
+a table of the three agreement levels of the co-located
 keypoints (position and scale, also orientation, also descriptor) with
 position, rotation and descriptor differences (see match_stats.py). Each pair also
 gets a report folder per image set, as with popsift_compare.py.
@@ -19,8 +20,9 @@ A set can carry overrides, e.g. loop@gauss-mode=vlfeat. Images are a
 configured image set or a folder.
 
 The ``--build`` directory must contain the CMake-generated
-``popsift-testing-config.json``. Each run spec is executed once per image and cached by the runner;
-comparisons are made for every requested pair.
+``popsift-testing-config.json``. Each set is collected once per image set
+into the store of its name, below ``--stores`` or the build's stores
+directory; comparisons are made for every requested pair.
 Per-image results and set-level reports are written under
 ``<work-dir>/<image-set>/``. The tool reports failures but does not apply
 statistics-based pass/fail thresholds.
@@ -36,8 +38,10 @@ from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import collect_run
 import match_stats
 import popsift_compare as pc
+import result_store as rs
 
 
 def _split(text: str) -> list[str]:
@@ -89,17 +93,20 @@ def _pairs_and_specs(
 
 
 class Collector:
-    """Run specs per image and accumulate counts, reports, and failures.
+    """Collect every set into its store, then compare pairs image by image.
 
     Args:
-        runner: Configured runner that executes and compares run specs.
-        specs: All run names required by ``pairs``.
+        tools: Decoded CMake tools configuration.
+        specs: All configuration names required by ``pairs``.
         pairs: Ordered run pairs to compare on each image.
+        stores: Optional stores directory overriding ``stores_dir`` of the
+            configuration.
 
     Attributes:
-        runner: Runner used for each operation.
-        specs: Run names to execute once per image.
+        tools: Tools configuration used for collecting and comparing.
+        specs: Configurations to collect once per image set.
         pairs: Ordered pairs to compare.
+        stores: Stores directory override, or ``None``.
         results: Mapping from each pair to report entries for successful
             comparisons. Each entry has ``name``, ``input``, ``pair_dir``,
             and ``stats`` keys.
@@ -109,125 +116,122 @@ class Collector:
 
     def __init__(
         self,
-        runner: pc.Runner,
+        tools: dict[str, Any],
         specs: list[str],
         pairs: list[tuple[str, str]],
+        stores: str | None,
     ) -> None:
         """Initialize empty per-pair results and per-spec count lists.
 
         Args:
-            runner: Runner shared across all image operations.
-            specs: Run names to execute.
+            tools: Decoded CMake tools configuration.
+            specs: Configurations to collect.
             pairs: Ordered pairs to compare.
+            stores: Optional stores directory override.
         """
-        self.runner = runner
+        self.tools = tools
         self.specs = specs
         self.pairs = pairs
+        self.stores = stores
         # pair -> list of report entries, one per image
         self.results = {p: [] for p in pairs}
         self.counts = {s: [] for s in specs}
         self.failures = []
 
-    def image_set(
-        self,
-        tools: dict[str, Any],
-        images: str,
-        work_dir: str,
-    ) -> None:
-        """Process each directly contained image in a set or folder.
+    def image_set(self, images: str, work_dir: str) -> None:
+        """Collect every configuration on one image set, then compare its images.
 
-        The function resolves the folder, loads ``expectations.json``, prints
-        an image heading, and delegates each image to :meth:`image`.
+        Each configuration is collected by :class:`collect_run.Collector`
+        into its store, replacing an earlier store of another run. Then every
+        image directly contained in the set is delegated to :meth:`image`.
         Subdirectories are not recursively traversed.
 
         Args:
-            tools: Decoded CMake tools configuration.
-            images: Configured set name or direct directory path.
+            images: Configured set label or direct directory path.
             work_dir: Root for the per-set output directory.
 
         Side Effects:
-            Runs extractors and comparisons, prints progress, and populates
-            this collector's ``counts``, ``results``, and ``failures``.
+            Runs extractors and comparisons, writes stores, prints progress,
+            and populates this collector's ``counts``, ``results``, and
+            ``failures``.
 
         Raises:
-            pc.CompareError: The image set cannot be resolved or it contains
-                no supported PGM/PPM images.
-            OSError: Input files or work directories cannot be accessed.
+            pc.CompareError: The image set or a configuration cannot be
+                resolved, a store holds another run, or the set contains no
+                supported PGM/PPM images.
+            OSError: Input files, stores, or work directories cannot be
+                accessed.
         """
-        name, folder = pc.resolve_images(tools, images)
-        files = pc.find_images(folder)
-        if not files:
-            raise pc.CompareError(f"no .pgm/.ppm images under {folder}")
-        expectations = pc.load_expectations(folder)
-        set_dir = os.path.join(work_dir, pc.safe_name(name.replace("/", "_")))
+        found = {}
+        for spec in self.specs:
+            collector = collect_run.Collector(
+                self.tools, spec, stores=self.stores, replace=True
+            )
+            for rel, r in collector.collect(images).items():
+                if r is None:
+                    self.failures.append(f"{images}: {rel}: {spec} failed")
+                elif r is pc.SKIP:
+                    self.failures.append(
+                        f"{images}: {rel}: {spec} skipped, no usable GPU"
+                    )
+                else:
+                    self.counts[spec].append(r)
+            found[spec] = rs.Store.open(collector.path)
+        imgset = pc.ImageSet(self.tools, images, work_dir)
+        files = imgset.files()
         for index, src in enumerate(files, 1):
-            rel = os.path.relpath(src, folder)
+            rel = imgset.rel(src)
             print(
-                f"\n==================== [{index}/{len(files)}] {name}: "
-                f"{rel} ====================",
+                f"\n==================== [{index}/{len(files)}] "
+                f"{imgset.name}: {rel} ====================",
                 flush=True,
             )
-            allow_empty = bool(
-                expectations.get(os.path.normpath(rel), {}).get("allow_empty")
-            )
-            self.image(src, name, rel, set_dir, allow_empty)
+            self.image(imgset, src, found)
 
-    def image(
-        self,
-        src: str,
-        name: str,
-        rel: str,
-        set_dir: str,
-        allow_empty: bool,
-    ) -> None:
-        """Run every configured spec on one image and compare valid pairs.
+    def image(self, imgset: pc.ImageSet, src: str, found: dict[str, rs.Store]) -> None:
+        """Compare every configured pair on one image.
 
-        Successful runs contribute their feature count. Failed runs, skipped
-        PopSift runs, and comparisons without statistics are recorded in
-        ``failures``. A pair is compared only when both runs returned
-        :class:`pc.RunResult`.
+        A pair is compared only when both stores have features for the
+        image. Comparisons without statistics are recorded in ``failures``.
 
         Args:
+            imgset: Resolved image-set context.
             src: Source image file.
-            name: Display name of the image set.
-            rel: Image path relative to the set.
-            set_dir: Work directory for this image set.
-            allow_empty: Permit both runs to have zero features.
+            found: Store of each configuration.
 
         Side Effects:
-            Creates the image work directory, prepares an 8-bit PGM, runs
-            extractors and comparisons, and updates this collector's state.
+            Prepares an 8-bit PGM, runs comparisons, and updates this
+            collector's state.
 
         Raises:
-            pc.CompareError: Input conversion or a required executable
+            pc.CompareError: Input conversion or the comparison executable
                 cannot be used.
-            OSError: Image or run artifacts cannot be accessed.
+            OSError: Image, store, or comparison artifacts cannot be
+                accessed.
         """
-        label = f"{name}: {rel}"
-        image_dir = os.path.join(set_dir, pc.safe_name(os.path.splitext(rel)[0]))
-        os.makedirs(image_dir, exist_ok=True)
-        pgm = pc.prepare_input(src, image_dir)
-        runs = {s: self.runner.run(s, pgm, image_dir) for s in self.specs}
-        for s, r in runs.items():
-            if r is None:
-                self.failures.append(f"{label}: {s} failed")
-            elif r is pc.SKIP:
-                self.failures.append(f"{label}: {s} skipped, no usable GPU")
-            elif isinstance(r, pc.RunResult):
-                self.counts[s].append(r.count)
-        runs = {s: r for s, r in runs.items() if isinstance(r, pc.RunResult)}
+        rel = imgset.rel(src)
+        label = f"{imgset.name}: {rel}"
+        image_dir = imgset.image_dir(src)
+        pgm = collect_run.prepare_input(src, image_dir)
         for a, b in self.pairs:
-            if runs.get(a) is None or runs.get(b) is None:
+            if not all(pc.availability(found[s], imgset.name, rel)[0] for s in (a, b)):
                 continue
-            run_a = runs[a]
-            run_b = runs[b]
-            res = self.runner.compare(run_a, run_b, image_dir, -1.0, allow_empty)
+            res = pc.compare_features(
+                self.tools,
+                found[a],
+                found[b],
+                image_dir,
+                rel,
+                imgset.name,
+                -1.0,
+                imgset.allow_empty(src),
+            )
             if res.stats is None:
                 self.failures.append(f"{label}: comparing {a} with {b} failed")
             else:
                 self.results[(a, b)].append(
                     {
-                        "name": f"{name}/{rel}",
+                        "name": f"{imgset.name}/{rel}",
                         "input": pgm,
                         "pair_dir": res.pair_dir,
                         "stats": res.stats,
@@ -390,7 +394,9 @@ def main(argv: list[str] | None = None) -> int:
         all combinations. ``--images`` selects comma-separated configured
         image sets or folders and defaults to ``handcrafted``.
         ``--work-dir`` overrides the output root, which otherwise defaults
-        to ``<absolute build>/Testing/paramset-runs``. ``--list`` prints
+        to ``<absolute build>/Testing/paramset-runs``. ``--stores``
+        overrides where the result stores are collected, which otherwise
+        is the build's ``stores_dir``. ``--list`` prints
         configured parameter and image sets without running comparisons.
 
     Returns:
@@ -426,6 +432,11 @@ def main(argv: list[str] | None = None) -> int:
         "--work-dir", help="where outputs go (default: <build>/Testing/paramset-runs)"
     )
     parser.add_argument(
+        "--stores",
+        help="where collect_run.py puts the result stores "
+        "(default: stores_dir of the build)",
+    )
+    parser.add_argument(
         "--list",
         action="store_true",
         help="list the parameter sets and image sets, and exit",
@@ -440,15 +451,16 @@ def main(argv: list[str] | None = None) -> int:
         if not args.sets:
             parser.error("--sets is required (or use --list)")
         pairs, specs = _pairs_and_specs(parser, _split(args.sets), args.baseline)
-        runner = pc.Runner(tools)
-        runner.check(specs)
+        collect_run.check_binaries(tools, ["compare_sift_files"])
         work_dir = args.work_dir or os.path.join(
             os.path.abspath(args.build), "Testing", "paramset-runs"
         )
 
-        collector = Collector(runner, specs, pairs)
-        for images in _split(args.images):
-            collector.image_set(tools, images, work_dir)
+        collector = Collector(tools, specs, pairs, args.stores)
+        for images in dict.fromkeys(
+            s for arg in _split(args.images) for s in rs.expand_images(tools, arg)
+        ):
+            collector.image_set(images, work_dir)
 
         print("\n==================== Summary ====================")
         print(f"Outputs: {work_dir}")
