@@ -2,7 +2,8 @@
 
 The comparison scripts use these functions for agreement, unpaired, CDF,
 sorted, descriptor-bin and image heatmap plots; the interactive inspector
-also uses the image and glyph helpers. Coordinates have x increasing right
+also uses the image and glyph helpers, and the explorer uses the pair
+readers and the agreement panels. Coordinates have x increasing right
 and y increasing down. A glyph is a circle of radius ``scale * sigma`` and
 a radial line in the orientation direction.
 
@@ -170,7 +171,8 @@ def read_rows(path: str | os.PathLike[str]) -> list[dict[str, str]]:
 
 
 # The columns of colocated.csv that the explorer and the pair inspector use,
-# and "level", the agreement column as an index into LEVELS.
+# and "level" and "best", the agreement and best_at_position columns as
+# indices into LEVELS.
 PAIR_COLUMNS = ("a_x", "a_y", "a_sigma", "a_ori_deg",
                 "b_x", "b_y", "b_sigma", "b_ori_deg",
                 "pos_dist", "scale_ratio", "ori_diff_deg", "desc_dist")
@@ -179,22 +181,27 @@ PAIRS_NPZ = "pairs.npz"
 
 
 def pairs_from_csv(path: str | os.PathLike[str]) -> dict[str, NDArray[Any]]:
-    """Convert co-located CSV rows to arrays used by the inspector.
+    """Convert co-located CSV rows to arrays used by the inspector and explorer.
 
     Args:
         path: CSV file containing every column in ``PAIR_COLUMNS`` and
-            ``PAIR_INDEX_COLUMNS``, plus ``agreement``.
+            ``PAIR_INDEX_COLUMNS``, plus ``agreement`` and optionally
+            ``best_at_position``.
 
     Returns:
         A dictionary of one-dimensional arrays in CSV row order.
         ``PAIR_COLUMNS`` are float32, index columns are int32, and ``level``
-        is an int32 index into ``LEVELS`` (position=0, orientation=1,
-        descriptor=2). An empty CSV produces empty arrays for all keys.
+        and ``best`` are int32 indices into ``LEVELS`` (position=0,
+        orientation=1, descriptor=2) of ``agreement`` and
+        ``best_at_position``. ``best`` equals ``level`` in rows without
+        ``best_at_position``. An empty CSV produces empty arrays for all
+        keys.
 
     Raises:
         OSError: The file cannot be read.
         KeyError: A required column is missing from a data row.
-        ValueError: A numeric cell is invalid or agreement is not a level.
+        ValueError: A numeric cell is invalid or agreement or
+            best_at_position is not a level.
     """
     rows = read_rows(path)
     out: dict[str, NDArray[Any]] = {
@@ -205,6 +212,9 @@ def pairs_from_csv(path: str | os.PathLike[str]) -> dict[str, NDArray[Any]]:
                 for c in PAIR_INDEX_COLUMNS})
     out["level"] = np.array([LEVELS.index(r["agreement"]) for r in rows],
                             dtype=np.int32)
+    out["best"] = np.array([LEVELS.index(r.get("best_at_position",
+                                               r["agreement"]))
+                            for r in rows], dtype=np.int32)
     return out
 
 
@@ -434,6 +444,156 @@ def log_axis(
     ax.grid(True, which="minor", axis=which, alpha=0.2)
 
 
+def class_of_levels(level: ArrayLike, best: ArrayLike) -> NDArray[Any]:
+    """Classify co-located pairs given as arrays of agreement levels.
+
+    The array counterpart of :func:`pair_class`, for the ``level`` and
+    ``best`` arrays of :func:`read_pairs`.
+
+    Args:
+        level: Indices into ``LEVELS`` of each pair's agreement.
+        best: Indices into ``LEVELS`` of the best agreement at each pair's
+            position, broadcastable against ``level``.
+
+    Returns:
+        A string array of :data:`PAIR_CLASSES` names in the broadcast shape.
+        Pairs at the highest level are ``"agree"`` regardless of ``best``;
+        others are ``"orientation_differs"`` (level 0) or
+        ``"descriptor_differs"``, with ``"_minor"`` appended exactly when
+        ``best`` is higher than ``level``.
+
+    Raises:
+        ValueError: The arrays cannot be broadcast together.
+    """
+    level = np.asarray(level)
+    best = np.asarray(best)
+    names = np.where(level == 0, "orientation_differs", "descriptor_differs")
+    names = np.where(best > level, np.char.add(names, "_minor"), names)
+    return np.where(level == len(LEVELS) - 1, "agree", names)
+
+
+def agreement_scatter(
+    ax: Axes,
+    rot: ArrayLike,
+    desc: ArrayLike,
+    cls: ArrayLike,
+    ori_tolerance: float = 2.0,
+    desc_tolerance: float = 12.0,
+) -> None:
+    """Draw co-located pairs by rotation difference and descriptor distance.
+
+    Args:
+        ax: Axes to draw into.
+        rot: Rotation difference of each pair in degrees; the absolute value
+            is plotted.
+        desc: Descriptor L2 distance of each pair.
+        cls: :data:`PAIR_CLASSES` name of each pair, as returned by
+            :func:`pair_class` or :func:`class_of_levels`.
+        ori_tolerance: Orientation threshold in degrees, drawn vertically.
+        desc_tolerance: Descriptor L2 threshold, drawn horizontally up to
+            the orientation threshold.
+
+    Side Effects:
+        Plots one series per pair class, hollow for minor classes, with
+        absolute rotation clipped to [0.01, 180] and descriptor distance
+        clipped to [0.1, 1.2 * max(10 * desc_tolerance, distances)] on
+        logarithmic axes. Adds the tolerance lines, a label for each region
+        a tester can conclude from, axis labels and a legend. Empty inputs
+        are supported.
+
+    Raises:
+        ValueError: The inputs have different lengths or a plot limit is
+            invalid.
+    """
+    rot, desc, cls = np.abs(np.asarray(rot)), np.asarray(desc), \
+        np.asarray(cls)
+    rot_lo, desc_lo = 0.01, 0.1
+    desc_hi = 1.2 * max([10 * desc_tolerance, *desc])
+    for name, lv, minor, label in PAIR_CLASSES:
+        sel = cls == name
+        ax.plot(np.clip(rot[sel], rot_lo, 180.0),
+                np.clip(desc[sel], desc_lo, desc_hi),
+                "o" if minor else ".", markersize=3.5 if minor else 3,
+                alpha=0.7, color=LEVEL_COLORS[lv],
+                markerfacecolor="none" if minor else LEVEL_COLORS[lv],
+                markeredgewidth=0.7, label=f"{label} ({int(sel.sum())})")
+    log_axis(ax, "x", rot_lo, 180.0)
+    log_axis(ax, "y", desc_lo, desc_hi)
+    ax.axvline(ori_tolerance, color="grey", linewidth=0.8)
+    ax.plot([rot_lo, ori_tolerance], [desc_tolerance, desc_tolerance],
+            color="grey", linewidth=0.8)
+    box = {"boxstyle": "round", "facecolor": "white", "alpha": 0.8,
+           "edgecolor": "none"}
+    ax.text(ori_tolerance * 1.15, desc_hi / 1.3,
+            "orientation differs:\ndescriptor cannot be judged",
+            fontsize=8, va="top", bbox=box)
+    ax.text(rot_lo * 1.15, desc_hi / 1.3,
+            "same orientation,\ndescriptor differs:\nsuspect descriptor",
+            fontsize=8, va="top", bbox=box)
+    ax.text(rot_lo * 1.15, desc_lo * 1.3, "all agree", fontsize=8,
+            va="bottom", bbox=box)
+    ax.set_xlabel(f"|rotation difference| (deg), below {rot_lo:g} at "
+                  f"{rot_lo:g}; tolerance {ori_tolerance:g}")
+    ax.set_ylabel(f"descriptor distance (L2), below {desc_lo:g} at "
+                  f"{desc_lo:g}; tolerance {desc_tolerance:g}")
+    ax.legend(fontsize=8, loc="lower right", framealpha=1)
+
+
+def agreement_bars(
+    ax: Axes, counts: dict[str, int], legend: bool = True
+) -> None:
+    """Draw stacked bars of the keypoints of both runs by pair class.
+
+    Args:
+        ax: Axes to draw into.
+        counts: Integer counts with keys ``a``, ``b``, ``only_a``,
+            ``only_b``, ``orientation_differs``,
+            ``orientation_differs_minor``, ``descriptor_differs``,
+            ``descriptor_differs_minor`` and ``similar_descriptor``, as
+            produced by ``match_stats``.
+        legend: Whether to add a legend below the axes.
+
+    Side Effects:
+        Stacks unpaired and the five pair-class counts for each run, the
+        minor counts split off ``orientation_differs`` and
+        ``descriptor_differs`` and drawn hatched. Segment numbers appear only
+        when their width is at least 6% of ``max(a, b, 1)``. Sets the y tick
+        labels and the x label.
+
+    Raises:
+        KeyError: A required count is missing.
+    """
+    c = counts
+    n = {"orientation_differs_minor": c["orientation_differs_minor"],
+         "orientation_differs": c["orientation_differs"]
+         - c["orientation_differs_minor"],
+         "descriptor_differs_minor": c["descriptor_differs_minor"],
+         "descriptor_differs": c["descriptor_differs"]
+         - c["descriptor_differs_minor"],
+         "agree": c["similar_descriptor"]}
+    segments = [("unpaired", "#BBBBBB", False, c["only_a"], c["only_b"])] + \
+        [(label, LEVEL_COLORS[lv], minor, n[name], n[name])
+         for name, lv, minor, label in PAIR_CLASSES]
+    left_edge = np.zeros(2)
+    # Numbers only on segments wide enough for them.
+    min_labelled = 0.06 * max(c["a"], c["b"], 1)
+    for label, color, minor, n_a, n_b in segments:
+        widths = np.array([n_a, n_b], dtype=float)
+        ax.barh([1, 0], widths, left=left_edge, label=label,
+                color="white" if minor else color, edgecolor=color,
+                hatch="////" if minor else None, linewidth=0)
+        for y, w, x in zip((1, 0), widths, left_edge):
+            if w >= min_labelled:
+                ax.text(x + w / 2, y, str(int(w)), ha="center",
+                        va="center", fontsize=8)
+        left_edge += widths
+    ax.set_yticks([1, 0], [f"a ({c['a']})", f"b ({c['b']})"])
+    ax.set_xlabel("keypoints")
+    if legend:
+        ax.legend(fontsize=8, loc="upper center",
+                  bbox_to_anchor=(0.5, -0.15), ncol=1, frameon=False)
+
+
 def render_agreement(
     out_png: str,
     title: str,
@@ -465,15 +625,9 @@ def render_agreement(
             the orientation threshold.
 
     Returns:
-        ``out_png`` unchanged. The left panel groups pairs by
-        ``PAIR_CLASSES``, plotting absolute rotation clipped to [0.01, 180]
-        and descriptor distance clipped to
-        [0.1, 1.2 * max(10 * desc_tolerance, distances)]. Both axes are
-        logarithmic. The right panel stacks unpaired and the five pair-class
-        counts for each run, the minor counts split off
-        ``orientation_differs`` and ``descriptor_differs``; segment numbers
-        appear only when their width is at least 6% of ``max(a, b, 1)``.
-        Empty co-located rows are supported.
+        ``out_png`` unchanged. The left panel is drawn by
+        :func:`agreement_scatter` and the right panel by
+        :func:`agreement_bars`. Empty co-located rows are supported.
 
     Raises:
         KeyError: A required mapping key or row column is missing.
@@ -483,71 +637,14 @@ def render_agreement(
     fig, (left, right) = plt.subplots(
         1, 2, figsize=(14, 5.2), gridspec_kw={"width_ratios": [3, 2]})
     pairs = rows["colocated"]
-    rot = np.array([abs(float(r["ori_diff_deg"])) for r in pairs])
-    desc = np.array([float(r["desc_dist"]) for r in pairs])
-    cls = np.array([pair_class(r) for r in pairs])
-    rot_lo, desc_lo = 0.01, 0.1
-    desc_hi = 1.2 * max([10 * desc_tolerance, *desc])
-    for name, lv, minor, label in PAIR_CLASSES:
-        sel = cls == name
-        left.plot(np.clip(rot[sel], rot_lo, 180.0),
-                  np.clip(desc[sel], desc_lo, desc_hi),
-                  "o" if minor else ".", markersize=3.5 if minor else 3,
-                  alpha=0.7, color=LEVEL_COLORS[lv],
-                  markerfacecolor="none" if minor else LEVEL_COLORS[lv],
-                  markeredgewidth=0.7, label=f"{label} ({int(sel.sum())})")
-    log_axis(left, "x", rot_lo, 180.0)
-    log_axis(left, "y", desc_lo, desc_hi)
-    left.axvline(ori_tolerance, color="grey", linewidth=0.8)
-    left.plot([rot_lo, ori_tolerance], [desc_tolerance, desc_tolerance],
-              color="grey", linewidth=0.8)
-    box = {"boxstyle": "round", "facecolor": "white", "alpha": 0.8,
-           "edgecolor": "none"}
-    left.text(ori_tolerance * 1.15, desc_hi / 1.3,
-              "orientation differs:\ndescriptor cannot be judged",
-              fontsize=8, va="top", bbox=box)
-    left.text(rot_lo * 1.15, desc_hi / 1.3,
-              "same orientation,\ndescriptor differs:\nsuspect descriptor",
-              fontsize=8, va="top", bbox=box)
-    left.text(rot_lo * 1.15, desc_lo * 1.3, "all agree", fontsize=8,
-              va="bottom", bbox=box)
-    left.set_xlabel(f"|rotation difference| (deg), below {rot_lo:g} at "
-                    f"{rot_lo:g}; tolerance {ori_tolerance:g}")
-    left.set_ylabel(f"descriptor distance (L2), below {desc_lo:g} at "
-                    f"{desc_lo:g}; tolerance {desc_tolerance:g}")
+    agreement_scatter(left, [float(r["ori_diff_deg"]) for r in pairs],
+                      [float(r["desc_dist"]) for r in pairs],
+                      [pair_class(r) for r in pairs],
+                      ori_tolerance, desc_tolerance)
     left.set_title("Co-located pairs: rotation and descriptor difference",
                    fontsize=10)
-    left.legend(fontsize=8, loc="lower right", framealpha=1)
-
-    c = counts
-    n = {"orientation_differs_minor": c["orientation_differs_minor"],
-         "orientation_differs": c["orientation_differs"]
-         - c["orientation_differs_minor"],
-         "descriptor_differs_minor": c["descriptor_differs_minor"],
-         "descriptor_differs": c["descriptor_differs"]
-         - c["descriptor_differs_minor"],
-         "agree": c["similar_descriptor"]}
-    segments = [("unpaired", "#BBBBBB", False, c["only_a"], c["only_b"])] + \
-        [(label, LEVEL_COLORS[lv], minor, n[name], n[name])
-         for name, lv, minor, label in PAIR_CLASSES]
-    left_edge = np.zeros(2)
-    # Numbers only on segments wide enough for them.
-    min_labelled = 0.06 * max(c["a"], c["b"], 1)
-    for label, color, minor, n_a, n_b in segments:
-        widths = np.array([n_a, n_b], dtype=float)
-        right.barh([1, 0], widths, left=left_edge, label=label,
-                   color="white" if minor else color, edgecolor=color,
-                   hatch="////" if minor else None, linewidth=0)
-        for y, w, x in zip((1, 0), widths, left_edge):
-            if w >= min_labelled:
-                right.text(x + w / 2, y, str(int(w)), ha="center",
-                           va="center", fontsize=8)
-        left_edge += widths
-    right.set_yticks([1, 0], [f"a ({c['a']})", f"b ({c['b']})"])
-    right.set_xlabel("keypoints")
+    agreement_bars(right, counts)
     right.set_title("Keypoints by agreement level", fontsize=10)
-    right.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.15),
-                 ncol=1, frameon=False)
     fig.suptitle(title, fontsize=11)
     fig.tight_layout()
     fig.savefig(out_png, dpi=100)
