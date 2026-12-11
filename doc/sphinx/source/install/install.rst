@@ -38,7 +38,7 @@ PopSift also builds for AMD GPUs through ROCm/HIP instead of CUDA, requiring ROC
 The library includes a few sample applications that show how to use the library.
 They require
 
-* Boost >= 1.55 (required components atomic, chrono, date-time, system, thread)
+* Boost >= 1.55 (required components are program_options, filesystem)
 
 * [optionally] DevIL (libdevil-dev) can be used to load a broader range of image formats, otherwise only pgm is supported.
 
@@ -96,7 +96,7 @@ To install the dependencies:
 
 .. code:: shell
 
-  vcpkg install cuda devil boost-system boost-program-options boost-thread boost-filesystem
+  vcpkg install cuda devil boost-program-options boost-filesystem
 
 You can add the flag :code:`--triplet` to specify the architecture and the version you want to build.
 For example:

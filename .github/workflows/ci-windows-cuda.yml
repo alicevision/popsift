@@ -67,7 +67,7 @@ jobs:
         shell: pwsh
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The CUDA install takes about a minute; a cache restore a few seconds.
       - name: Cache CUDA
@@ -119,7 +119,9 @@ jobs:
             -DCMAKE_CUDA_COMPILER="$env:CUDA_PATH/bin/nvcc.exe" `
             -DCMAKE_CUDA_ARCHITECTURES="$env:CUDA_ARCHS" `
             -DPopSift_BUILD_DOCS=OFF `
-            -DPopSift_BUILD_EXAMPLES=ON `
+            -DPopSift_BUILD_EXAMPLES:BOOL=ON `
+            -DPopSift_BUILD_TESTING:BOOL=ON `
+            -DPopSift_TEST_WITH_VLFEAT=OFF `
             -DCMAKE_INSTALL_PREFIX="$env:GITHUB_WORKSPACE/install" `
             -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
             -DVCPKG_TARGET_TRIPLET=x64-windows `

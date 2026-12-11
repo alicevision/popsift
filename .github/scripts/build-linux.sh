@@ -29,6 +29,8 @@ configure_cmake() {
      -DBUILD_SHARED_LIBS:BOOL=ON \
      -DCMAKE_PREFIX_PATH="$deps_dir" \
      -DPopSift_BUILD_DOCS:BOOL=OFF \
+     -DPopSift_BUILD_TESTING:BOOL=ON \
+     -DPopSift_TEST_WITH_VLFEAT=OFF \
      -DCMAKE_INSTALL_PREFIX:PATH="$PWD/$install_dir"
     cd ..
 }
